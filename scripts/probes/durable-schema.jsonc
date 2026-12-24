@@ -1,0 +1,15 @@
+{
+  // A throwaway Worker for the Durable Object schema probe (docs/deploy.md
+  // section 6, issue #397). Not the kernel. Deploy, probe, then delete it:
+  //   npx wrangler deploy -c scripts/probes/durable-schema.jsonc
+  //   npx wrangler delete -c scripts/probes/durable-schema.jsonc
+  "name": "opensignoff-durable-schema-probe",
+  "main": "durable-schema.ts",
+  "compatibility_date": "2026-11-25",
+  // Public on workers.dev while it exists, so curl can reach it. It holds no
+  // secrets and only its own throwaway rows.
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "PROBE", "class_name": "SchemaProbe" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SchemaProbe"] }]
+}

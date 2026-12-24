@@ -11,6 +11,7 @@ How opensignoff goes to Cloudflare, what stops a bad deploy, and the exact comma
 | `contract/digest.ts` | Generated, committed. Imported by the shell and by the kernel. |
 | `src/shell/contract-check.ts` | The shell's comparison of its digest with the kernel's |
 | `scripts/probes/pbkdf2.ts`, `pbkdf2.jsonc` | A throwaway Worker for the PBKDF2 probe (section 6) |
+| `scripts/probes/durable-schema.ts`, `durable-schema.jsonc` | A throwaway Worker for the Durable Object schema probe (section 6) |
 | `scripts/deploy.test.ts` | Tests (part of `npm test`) |
 
 ## 1. The contract digest
@@ -279,6 +280,16 @@ npx wrangler delete -c scripts/probes/pbkdf2.jsonc
 ```
 
 Each line is `{ "iterations", "ok": true, "ms" }` or `{ "iterations", "ok": false, "error" }`. Record them in docs/kernel.md section 2 (the line "100,000 is the most the deployed Workers runtime is known to accept"). The probe has no bindings, no secrets and hashes a fixed input; it is public only while it exists.
+
+**Durable Object schema (issue #397).** The kernel's Durable Objects rebuild a table with `ALTER TABLE ... RENAME` inside `storage.transactionSync`, in the constructor (`worker/kernel/durable-schema.ts`). So far that ran only on the local runtime. The probe Worker imports that real code into a Durable Object of its own, runs a create migration and a rebuild migration on a fresh object, and reports the rows with their rowids. Deploy it on its own, run it, and delete it:
+
+```sh
+npx wrangler deploy -c scripts/probes/durable-schema.jsonc
+curl "https://opensignoff-durable-schema-probe.<your-subdomain>.workers.dev/?name=p1"
+npx wrangler delete -c scripts/probes/durable-schema.jsonc
+```
+
+Expected: `{"ok":true,"version":2,"rows":[{"rowid":5,"id":"a",...},{"rowid":9,"id":"b",...},{"rowid":12,"id":"c",...}]}`, each row with an `extra` of `null`. The rowids 5, 9 and 12 must survive the rebuild. A different `name` is a new object, so its constructor runs from scratch. A failure shows as `"ok": false` with an `error`. Record the result in the issue. The probe has no secrets and keeps only its own throwaway rows; it is public only while it exists. `delete` also removes the object's data.
 
 **Stub call latency (issue #23).** Every stub call now makes one extra round trip to the plugin's supervisor Durable Object, to check that its call is still running. Run an action of an installed plugin a few times and time it (the shell's network tab, or `curl -w "%{time_total}"` on `POST /api/plugins/<name>/actions/<action>` with a session cookie and the `Origin` header). Record the time in docs/kernel.md section 12 ("Per-call stubs"). If an action that makes about 5 stub calls takes noticeably longer than a second, open an issue.
 
