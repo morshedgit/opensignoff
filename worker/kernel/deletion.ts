@@ -184,7 +184,8 @@ export async function deleteContact(env: KernelEnv, contactId: unknown, by: { us
 // written, and which columns hold JSON (rewritten value by value, so they
 // stay valid JSON). A store item that changes gets a new revision, so a
 // stale save of it is refused rather than writing the address back.
-const SWEPT: readonly { table: string; text: string[]; json: string[]; revision?: boolean }[] = [
+// `only`: a condition the rows swept must also meet.
+const SWEPT: readonly { table: string; text: string[]; json: string[]; revision?: boolean; only?: string }[] = [
   { table: "timeline", text: ["summary"], json: ["data"] },
   { table: "contact_field_values", text: ["text_value"], json: [] },
   { table: "events", text: [], json: ["payload"] },
@@ -195,7 +196,9 @@ const SWEPT: readonly { table: string; text: string[]; json: string[]; revision?
   { table: "things", text: ["name"], json: ["data"], revision: true },
   // Issue #404: a restore over this workspace keeps withdrawals of consent
   // (with the contact's id and address) in its cursor until it finishes.
-  { table: "backup_runs", text: [], json: ["cursor"] },
+  // Issue #422: only runs that ended: a running run writes its whole cursor
+  // again at every save (and a restore's mode refuses a deletion meanwhile).
+  { table: "backup_runs", text: [], json: ["cursor"], only: "state <> 'running'" },
 ];
 // Rewrites in the deletion's own batch; more go in batches after it.
 const SWEEP_IN_BATCH = 400;
@@ -211,7 +214,8 @@ async function sweepStatements(db: D1Database, needles: Needles, now: string): P
   const out: D1PreparedStatement[] = [];
   for (const t of SWEPT) {
     const cols = [...t.text, ...t.json];
-    const where = cols.flatMap((c) => terms.map(() => `instr(lower(COALESCE(${c}, '')), ?) > 0`)).join(" OR ");
+    const match = cols.flatMap((c) => terms.map(() => `instr(lower(COALESCE(${c}, '')), ?) > 0`)).join(" OR ");
+    const where = t.only ? `(${match}) AND ${t.only}` : match;
     const rows = (await db.prepare(`SELECT rowid AS _r, ${cols.join(", ")} FROM ${t.table} WHERE ${where}`).bind(...cols.flatMap(() => terms)).all<Record<string, string | null | number>>()).results;
     for (const r of rows) {
       const next = cols.map((c) => {

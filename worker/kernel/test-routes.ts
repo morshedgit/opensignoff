@@ -38,7 +38,7 @@ import { callInboundFromSiteWorker, INBOUND_PATH, inboundTarget, type CallInboun
 import type { JsonValue } from "../../contract/v0/types.ts";
 import { BACKED_UP_TABLES, backupCron, claimRun, durableVersionsSetForTest, emptiness, schemaExtraSetForTest, lostLeaseForTest, failNextStepForTest,
   exportHookForTest,
-  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups, stepPassesForTest, lateMaxForTest } from "./backups.ts";
+  readBackCallsForTest, interruptForTest, LEFT_OUT_TABLES, releaseRun, saveForTest, startBackup, stepBackups, stepPassesForTest, lateMaxForTest, copyRowsForTest } from "./backups.ts";
 import { statedLength } from "./media.ts";
 
 const app = new Hono<{ Bindings: KernelEnv }>();
@@ -777,6 +777,12 @@ app.post("/backups/late-max", async (c) => {
   lateMaxForTest((await c.req.json<{ n: number | null }>()).n);
   return c.json({ ok: true });
 });
+// Issue #422: the rows of a page the restore's copy stage takes (null: the
+// usual number).
+app.post("/backups/copy-rows", async (c) => {
+  copyRowsForTest((await c.req.json<{ n: number | null }>()).n);
+  return c.json({ ok: true });
+});
 // Issue #427: a write while the next backup reads the workspace.
 app.post("/backups/export-hook", async (c) => {
   exportHookForTest((await c.req.json<{ hooks: { table: string; rows?: number; sql: string[] }[] }>()).hooks);
@@ -945,22 +951,96 @@ app.post("/kernel/test-migration", async (c) => {
 });
 // Issue #403: every kernel migration run in the restore's scratch database,
 // its schema next to D1's, then wiped; and the tables it holds now.
+// Issue #422: the scratch database is taken only by a running run's step
+// holding its lease, so these checks make runs of their own in D1 (taking
+// no step: nothing else runs while they do) and remove them after.
+const stagingStub = (env: KernelEnv) => env.RESTORE_STAGING.get(env.RESTORE_STAGING.idFromName("restore"));
+async function testRun(env: KernelEnv, id: string, o: { state?: string; lease?: string | null; startedAt?: string } = {}): Promise<void> {
+  const at = o.startedAt ?? new Date().toISOString();
+  await (await database(env))
+    .prepare("INSERT INTO backup_runs (id, kind, backup_id, trigger, state, phase, cursor, tallies, parts, selfcheck, started_at, updated_at, place, lease, lease_until) VALUES (?, 'dryrun', 'staging-check', 'manual', ?, 'load', '{}', '{}', '[]', 0, ?, ?, '{}', ?, 0)")
+    .bind(id, o.state ?? "running", at, at, o.lease === undefined ? `lease-${id}` : o.lease)
+    .run();
+}
+async function dropTestRuns(env: KernelEnv, ids: string[]): Promise<void> {
+  const db = await database(env);
+  await db.batch(ids.map((id) => db.prepare("DELETE FROM backup_runs WHERE id = ?").bind(id)));
+}
+const firstMigration = () => KERNEL_MIGRATIONS.slice(0, 1).map((m) => ({ name: m.name, statements: [...m.statements] }));
 app.get("/backups/staging/schema", async (c) => {
-  const stub = c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore"));
-  await stub.migrate("schema-check", KERNEL_MIGRATIONS.map((m) => ({ name: m.name, statements: [...m.statements] })), true);
-  const staged = await stub.schemaForTest();
-  await stub.wipe("schema-check");
-  const d1 = (await (await database(c.env)).prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('_kernel_migrations', 'd1_migrations') ORDER BY type, name").all<{ type: string; name: string; tbl_name: string; sql: string | null }>()).results;
-  return c.json({ staged, d1 });
+  const stub = stagingStub(c.env);
+  await testRun(c.env, "schema-check");
+  try {
+    await stub.migrate("schema-check", KERNEL_MIGRATIONS.map((m) => ({ name: m.name, statements: [...m.statements] })), { lease: "lease-schema-check" });
+    const staged = await stub.schemaForTest();
+    await stub.wipe("schema-check");
+    const d1 = (await (await database(c.env)).prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('_kernel_migrations', 'd1_migrations') ORDER BY type, name").all<{ type: string; name: string; tbl_name: string; sql: string | null }>()).results;
+    return c.json({ staged, d1 });
+  } finally {
+    await dropTestRuns(c.env, ["schema-check"]);
+  }
 });
 // A wipe names its run: a late one from another run leaves the rows.
 app.post("/backups/staging/wipe-check", async (c) => {
-  const stub = c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore"));
-  await stub.migrate("run-now", KERNEL_MIGRATIONS.slice(0, 1).map((m) => ({ name: m.name, statements: [...m.statements] })), true);
-  const late = await stub.wipe("run-ended");
-  const kept = (await stub.tablesForTest()).length;
-  const own = await stub.wipe("run-now");
-  return c.json({ late, kept, own, left: (await stub.tablesForTest()).length });
+  const stub = stagingStub(c.env);
+  await testRun(c.env, "run-now");
+  try {
+    await stub.migrate("run-now", firstMigration(), { lease: "lease-run-now" });
+    const late = await stub.wipe("run-ended");
+    const kept = (await stub.tablesForTest()).length;
+    const own = await stub.wipe("run-now");
+    return c.json({ late, kept, own, left: (await stub.tablesForTest()).length });
+  } finally {
+    await dropTestRuns(c.env, ["run-now"]);
+  }
+});
+// Issue #422: who may take the scratch database over, and the alarm that
+// wipes it should the cron stop. Each answer is what happened, in order.
+app.post("/backups/staging/claim-check", async (c) => {
+  const stub = stagingStub(c.env);
+  const ids = ["claim-live", "claim-ended", "claim-other", "claim-old"];
+  const refused = async (run: string, lease: string) => {
+    try {
+      await stub.migrate(run, firstMigration(), { lease });
+      return null;
+    } catch (err) {
+      return String((err as Error)?.message ?? err);
+    }
+  };
+  await testRun(c.env, "claim-live");
+  await testRun(c.env, "claim-ended", { state: "failed", lease: null });
+  await testRun(c.env, "claim-other", { lease: "lease-held-by-another-step" });
+  await testRun(c.env, "claim-old", { startedAt: new Date(Date.now() - 25 * 3_600_000).toISOString() });
+  try {
+    const db = await database(c.env);
+    await stub.migrate("claim-live", firstMigration(), { lease: "lease-claim-live" });
+    const held = (await stub.tablesForTest()).length;
+    const alarmSet = (await stub.alarmAtForTest()) !== null;
+    // A step of a run that ended, and a step that lost its run's lease.
+    const ended = await refused("claim-ended", "lease-claim-ended");
+    const lost = await refused("claim-other", "lease-claim-other");
+    const keptAfterRefusals = (await stub.tablesForTest()).length;
+    // The live run's own next call still works.
+    await stub.migrate("claim-live", firstMigration(), null);
+    // The alarm while the run is running keeps the rows and looks again.
+    await stub.alarmForTest();
+    const keptWhileRunning = (await stub.tablesForTest()).length;
+    const alarmAgain = (await stub.alarmAtForTest()) !== null;
+    // The run ended with no wipe (the cron stopped): the alarm wipes.
+    await db.prepare("UPDATE backup_runs SET state = 'failed', lease = NULL WHERE id = 'claim-live'").run();
+    await stub.alarmForTest();
+    const leftAfterEnd = (await stub.tablesForTest()).length;
+    const alarmAfterEnd = await stub.alarmAtForTest();
+    // A run still marked running past the age limit: wiped too.
+    await stub.migrate("claim-old", firstMigration(), { lease: "lease-claim-old" });
+    const oldHeld = (await stub.tablesForTest()).length;
+    await stub.alarmForTest();
+    const leftAfterAge = (await stub.tablesForTest()).length;
+    return c.json({ held, alarmSet, ended, lost, keptAfterRefusals, keptWhileRunning, alarmAgain, leftAfterEnd, alarmAfterEnd, oldHeld, leftAfterAge });
+  } finally {
+    await stub.wipe("claim-old");
+    await dropTestRuns(c.env, ids);
+  }
 });
 app.get("/backups/staging/tables", async (c) => c.json({ tables: await c.env.RESTORE_STAGING.get(c.env.RESTORE_STAGING.idFromName("restore")).tablesForTest() }));
 // The live schema's tables, and how backups.ts places each.

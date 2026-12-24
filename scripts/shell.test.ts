@@ -3200,6 +3200,7 @@ describe("sidebar and Home (issue #154)", () => {
           run({ id: "r0", kind: "restore", state: "done", report: { ok: true, recreate: ["x"], reinvite: [{ id: "u2", name: "Sam <i>", email: "sam@example.com", role: "staff" }], stopped: { approvals: 0, pages: 0, approvalIds: [], paths: [], capped: { approvals: true, pages: false, max: 2000 } } } }),
           run({ id: "r8", kind: "dryrun", state: "done", report: { ok: true, checks: [], staysStopped: { approvals: 1, pages: 0, approvalIds: ["a1"], paths: [], capped: { approvals: true, pages: true, max: 2000 } } } }),
           run({ id: "r9", kind: "restore", state: "failed", error: "an Owner stopped it.", safetyBackup: "bk-safe-1" }),
+          run({ id: "r7", kind: "backup", state: "done", report: { ok: true, restore: null, restoreRefused: "the dry run <b>aged</b>" } }),
         ],
         backups: [],
         changes: [],
@@ -3221,6 +3222,10 @@ describe("sidebar and Home (issue #154)", () => {
     ]);
     // Issue #400: a restore over that did not finish says how to undo it.
     assert.match(textContent(byId(page, "backup-run-undo-r9")), /may be partly emptied or replaced.*The safety backup bk-safe-1 holds it as it was: run a dry run of it, then Restore over this workspace with the same key/);
+    // Issue #422: a safety backup whose restore did not start says why, as text.
+    const refused = byId(page, "backup-run-refused-r7");
+    assert.equal(textContent(refused), "The restore over this workspace did not start, and nothing was removed: the dry run <b>aged</b>. Run a dry run of the backup again, then restore it.");
+    assert.equal(findAll(refused, (e) => e.tag === "b").length, 0, "the reason is text, never markup");
     assert.doesNotMatch(JSON.stringify(page), /BACKUP_BUCKET|R2 bucket/, "plain words, no binding names");
     assert.match(textContent(page), /Whoever deploys opensignoff can add its own backup storage/);
     await byId(page, "form-backup-stop-r1").on.submit!({});
