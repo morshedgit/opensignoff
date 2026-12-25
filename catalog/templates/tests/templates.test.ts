@@ -61,11 +61,11 @@ describe("templates: the bundle", () => {
 describe("templates: its actions", () => {
   test("templatePreview fills merge fields for the sample reader and escapes them", async () => {
     const p = await t.act<{ html: string }>("templatePreview", { id: welcome });
-    assert.match(p.html, /Subject:<\/span> Hi Ann/);
+    assert.match(p.html, /<p>Hi Ann/);
     assert.match(p.html, /Hello Ann &lt;friend&gt;/);
     assert.match(p.html, /Sent to ann@example\.com/);
     assert.doesNotMatch(p.html, /\{\{/);
-    assert.match(p.html, /<pre id="osx-plain" class="osx-plain">Hello Ann, see you soon\.<\/pre>/);
+    assert.match(p.html, /<pre id="plain" class="kit-text kit-other">Hello Ann, see you soon\.<\/pre>/);
   });
 
   test("duplicateTemplate makes a copy with the same content; Staff may not", async () => {
@@ -85,7 +85,7 @@ describe("templates: its actions", () => {
   test("templateCards draws a card only for ids that exist", async () => {
     const r = await t.act<{ cards: Record<string, { html: string }> }>("templateCards", { ids: [welcome, "no-such-id"] });
     assert.deepEqual(Object.keys(r.cards), [welcome]);
-    assert.match(r.cards[welcome].html, /<p class="h">Hello/);
+    assert.match(r.cards[welcome].html, /<p class="kit-glance-title">Hello/);
     assert.match(r.cards[welcome].html, /<dd>Hi \{\{first_name\|there\}\}<\/dd>/);
   });
 

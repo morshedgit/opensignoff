@@ -997,6 +997,10 @@
         }
       }
     },
+    "kit": {
+      "description": "A design kit: true says the bundle holds kit.css, one stylesheet of ready-made parts (a card, a status, facts) that the app gives to every plugin's cards, Views and experience frames, beside the theme's --os-* variables. It styles only what plugins draw, never the app's own screens. One kit is active at a time, chosen by the Owner like a theme; installing one makes it the active one. The app passes it on as it is and knows nothing of what is in it.",
+      "const": true
+    },
     "theme": {
       "description": "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo; and (added since 0.7, issue #277) the default mode, warning, canvas and strong-border colours, ink primary buttons, density, letter-spacing, figures and a small radius. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
       "type": "object",
@@ -1400,7 +1404,7 @@
             "maxLength": 300
           },
           "mount": {
-            "description": "media.view: a view of Media's files (needs media.read). contacts.view: a view of the contacts list (needs crm.contacts.read). kind.view: a view of a kind's list (needs store.read). file.panel: a tab on a file (needs media.read). contact.panel: a tab on a contact (needs crm.contacts.read). thing.panel: a tab on a thing of a kind (needs store.read). Added since 0.7 (issue #297): file.editor: \"Open with\" on a file, an editor that may save new versions of that file (needs media.write; an Owner or a Marketer saves). contact.editor: \"Open with\" on a contact, an editor that may change that contact's details and ask for a merge the person confirms (needs crm.contacts.write).",
+            "description": "media.view: a view of Media's files (needs media.read). contacts.view: a view of the contacts list (needs crm.contacts.read). kind.view: a view of a kind's list (needs store.read). file.panel: a tab on a file (needs media.read). contact.panel: a tab on a contact (needs crm.contacts.read). thing.panel: a tab on a thing of a kind (needs store.read). Added since 0.7 (issue #297): file.editor: \"Open with\" on a file, an editor that may save new versions of that file (needs media.write; an Owner or a Marketer saves). contact.editor: \"Open with\" on a contact, an editor that may change that contact's details and ask for a merge the person confirms (needs crm.contacts.write). page: a whole page of its own in the app's menu, placed by menu, for a view the design kit cannot make (a calendar, a floor plan).",
             "enum": [
               "media.view",
               "contacts.view",
@@ -1409,8 +1413,13 @@
               "contact.panel",
               "thing.panel",
               "file.editor",
-              "contact.editor"
+              "contact.editor",
+              "page"
             ]
+          },
+          "menu": {
+            "description": "For page only, and needed there: where the page goes in the app's menu.",
+            "$ref": "#/$defs/menu"
           },
           "kind": {
             "description": "For kind.view and thing.panel only: one of this plugin's kinds by its short name, or any kind by its full name \"<plugin>.<name>\".",

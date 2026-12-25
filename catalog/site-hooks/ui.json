@@ -5,7 +5,7 @@
     {
       "type": "StatCard",
       "id": "stat-week",
-      "label": "Site hooks, last 7 days",
+      "label": "Connected forms, last 7 days",
       "source": "hookStats",
       "field": "week",
       "format": "text",

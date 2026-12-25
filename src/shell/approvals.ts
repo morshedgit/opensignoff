@@ -42,7 +42,7 @@
 import { bundleAppearance } from "./appearance-view.ts";
 import { ANY_TRIGGER_TEXT, CORE_EVENTS, SCOPES, knownTrigger, linkTrackingText, shareCardText, shareMinutesProblem, openTrackingText, triggerText, credentialPlaceholder, credentialWire, effectiveScopes, layoutWarnings, validateBundle, validateUpgrade, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { internalCardText, teamOf, templateProblem } from "../../contract/v0/internal.ts";
-import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, InternalItemPayload, KernelClient, PagePublishPayload, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
+import type { ApprovalPayload, BundleFiles, CatalogLabel, Decision, EmailItemPayload, InternalItemPayload, KernelClient, PagePublishPayload, PluginReviewLabel, Requester, RollbackLabel, ShareItemPayload, ShellApproval, ShellApprovalItem, ShellApprovalSummary, UsedByEntry, UsesLossEntry, WorksWithEntry } from "./client.ts";
 import { ROLE_LABEL } from "./account.ts";
 import { errorBox, errorMessage, hostList, stateLabel } from "./common.ts";
 import { diffLines, hunks, splitLines } from "./diff.ts";
@@ -638,7 +638,7 @@ export function byPlugin(what: string, ...content: Child[]): VNode {
 
 // The same region for an ad-hoc sign-off: the requester (through their AI
 // client) wrote the title and the items, not opensignoff.
-export function byAuthor(author: "plugin" | "requester", what: string, ...content: Child[]): VNode {
+export function byAuthor(author: "plugin" | "requester" | "AI that asked", what: string, ...content: Child[]): VNode {
   return h("div", { class: "plugin-text" }, h("small", { class: "plugin-tag" }, `Written by the ${author}: ${what}`), content);
 }
 
@@ -877,6 +877,11 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (p.kind === "plugin_upgrade" && p.rollback !== undefined && !isRollback(p.rollback)) out.push("The rollback details are incomplete.");
       if (!c.report.ok) out.push("The bundle does not pass the contract validator.");
       const hidden = hiddenLines(p.next);
+      // The review stands above the files, so its words are held to the same.
+      if (p.review !== undefined) {
+        if (!isReview(p.review)) out.push("The review that came with it is not in a known shape.");
+        else if ([p.review.reviewer, p.review.summary, ...p.review.concerns.flatMap((c) => [c.concern, c.reason])].some((s) => hiddenChars(s).length)) out.push("The AI's review contains hidden characters. They can hide text or reorder what is displayed.");
+      }
       if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
       if (p.kind === "plugin_install" && p.keptData !== undefined) out.push(...keptDataProblems(p.keptData));
       // Issue #349: read while the ticket waits.
@@ -946,6 +951,33 @@ function itemProblems(item: unknown): string[] {
 
 function isCatalog(v: unknown): v is CatalogLabel {
   return isObj(v) && isStr(v.version) && typeof v.replacesOwn === "boolean" && (v.basedOn === null || isStr(v.basedOn));
+}
+
+function isReview(v: unknown): v is PluginReviewLabel {
+  return isObj(v) && isStr(v.reviewer) && isStr(v.summary) && typeof v.sawPictures === "boolean" && Array.isArray(v.concerns) && v.concerns.every((c) => isObj(c) && isStr(c.concern) && isStr(c.reason) && typeof c.principle === "number");
+}
+
+// The review that came with a plugin (docs/playbooks/review-a-plugin.md):
+// who did it, whether they saw the screens, and what is still open. The words
+// are the AI's, so they stand in the region that marks text opensignoff did not
+// write, under a heading that says whose they are. A plugin asked for
+// without one (from the terminal, or by an older release) says nothing.
+function reviewNotice(r: PluginReviewLabel): VNode {
+  const t = (s: string) => reveal(s, { newlines: false });
+  const n = r.concerns.length;
+  return h(
+    "section",
+    { class: "plugin-review", id: "plugin-review" },
+    h("h3", {}, `The AI's review: ${n === 0 ? "no concerns left" : n === 1 ? "one concern left" : `${n} concerns left`}`),
+    r.sawPictures ? null : h("p", { class: "notice" }, "The reviewer did not see the screens, only the files."),
+    byAuthor(
+      "AI that asked",
+      "what its review says. opensignoff has not checked it",
+      h("p", {}, t(r.summary)),
+      n ? h("ul", {}, r.concerns.map((c) => h("li", {}, h("strong", {}, t(c.concern)), h("p", { class: "muted" }, "Why it stays: ", t(c.reason))))) : null,
+      h("p", { class: "small" }, "Reviewed by: ", t(r.reviewer)),
+    ),
+  );
 }
 
 // Issue #343: an install or upgrade from the plugin catalog, in the kernel's
@@ -1183,7 +1215,7 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
       const lists = providedListsView(p.providedLists, undefined);
       const view = isObj(p.keptData) || works || lists ? h("div", {}, isObj(p.keptData) ? keptDataView(p.keptData) : null, works, lists, bundleView(null, p.next, undefined, approvalId)) : bundleView(null, p.next, undefined, approvalId);
-      return isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), view) : view;
+      return isCatalog(p.catalog) || isReview(p.review) ? h("div", {}, isCatalog(p.catalog) ? catalogNotice(p.catalog) : null, isReview(p.review) ? reviewNotice(p.review) : null, view) : view;
     }
     case "plugin_uninstall":
       return uninstallView(p);
@@ -1199,7 +1231,7 @@ export function payloadView(p: ApprovalPayload, author: "plugin" | "requester" =
       const works = isWorksWith(p.worksWith) ? worksWithView(p.worksWith) : null;
       const lists = providedListsView(p.providedLists, p.listEnds);
       const files = losses || works || lists ? h("div", {}, losses, works, lists, bundle) : bundle;
-      const view = isCatalog(p.catalog) ? h("div", {}, catalogNotice(p.catalog), files) : files;
+      const view = isCatalog(p.catalog) || isReview(p.review) ? h("div", {}, isCatalog(p.catalog) ? catalogNotice(p.catalog) : null, isReview(p.review) ? reviewNotice(p.review) : null, files) : files;
       if (!s || s.stay + s.end === 0) return view;
       return h(
         "div",
@@ -2494,8 +2526,8 @@ function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string, 
   return parts.length ? h("ul", {}, parts) : null;
 }
 
-// The plugin's ui.json pages that are also entries under Settings (issue #287),
-// at install and on any update (the ui.json diff shows a change).
+// The plugin's ui.json pages that are also entries of the menu, in one of its
+// areas or under Settings (issue #287), at install and on any update (the ui.json diff shows a change).
 export function pagePlacements(next: BundleFiles): VNode[] {
   let pages: unknown;
   try {
@@ -2503,10 +2535,24 @@ export function pagePlacements(next: BundleFiles): VNode[] {
   } catch {
     return [];
   }
-  const placed = Array.isArray(pages) ? pages.filter((p): p is Record<string, unknown> => isObj(p) && p.settings === true) : [];
-  if (!placed.length) return [];
+  const all = Array.isArray(pages) ? pages.filter((p): p is Record<string, unknown> => isObj(p)) : [];
+  const placed = all.filter((p) => p.settings === true);
+  const inMenu = all.filter((p) => isObj(p.menu));
   const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
+  const out: VNode[] = [];
+  if (inMenu.length)
+    out.push(
+      h(
+        "section",
+        { class: "consent menu-decl", id: "menu-pages" },
+        h("h3", {}, "Its pages in the menu"),
+        h("p", {}, "Everyone who signs in sees them. Each says which plugin it is from."),
+        h("ul", {}, inMenu.map((p) => h("li", {}, h("strong", {}, one(p.title)), ", under ", h("strong", {}, one((p.menu as Record<string, unknown>).section))))),
+      ),
+    );
+  if (!placed.length) return out;
   return [
+    ...out,
     h(
       "section",
       { class: "consent menu-decl", id: "settings-pages" },
@@ -2520,6 +2566,7 @@ export function pagePlacements(next: BundleFiles): VNode[] {
 // Issue #296: each experience frame and where it mounts, in plain words,
 // and the tier: the plugin's own code runs in the person's browser.
 const MOUNT_PLACES: Record<string, string> = {
+  page: "a page of its own to the menu",
   "media.view": "a view of Media",
   "contacts.view": "a view of Contacts",
   "kind.view": "a view of the list of",
@@ -2554,7 +2601,7 @@ export function experienceMounts(next: BundleFiles): VNode[] {
       h(
         "p",
         {},
-        "Each runs the plugin's own code in your browser, in a sealed frame marked as the plugin's. It reads only what this plugin may read and the person using it may see, each read checked by the server and written to the plugin's log. It can't fetch or send data, but the browser may still look up web addresses its code names, which can leak small amounts of what it reads. The app's own screen is always one press away, and comes back if the frame fails.",
+        `Each runs the plugin's own code in your browser, in a sealed frame marked as the plugin's. It reads only what this plugin may read and the person using it may see, each read checked by the server and written to the plugin's log. It can't fetch or send data, but the browser may still look up web addresses its code names, which can leak small amounts of what it reads.${items.some((e) => e.mount !== "page") ? " Where it sits on one of the app's own screens, that screen is always one press away, and comes back if the frame fails." : ""}`,
       ),
       h(
         "ul",
@@ -2565,6 +2612,7 @@ export function experienceMounts(next: BundleFiles): VNode[] {
             {},
             `Adds ${MOUNT_PLACES[String(e.mount)] ?? one(e.mount)}`,
             isStr(e.kind) ? [" ", h("code", {}, one(e.kind))] : null,
+            e.mount === "page" && isObj(e.menu) ? [", under ", h("strong", {}, one(e.menu.section))] : null,
             ": ",
             byPlugin("the title and description", h("strong", {}, one(e.title)), isStr(e.description) ? [". ", one(e.description)] : null),
             Array.isArray(e.actions) && e.actions.length ? [" It may run the actions ", e.actions.map((a, i) => [i ? ", " : "", h("code", {}, one(a))]), " as the person using it."] : null,

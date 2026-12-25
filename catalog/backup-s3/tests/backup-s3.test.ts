@@ -341,11 +341,11 @@ describe("backup-s3", () => {
     assert.ok(seen.every((s) => s.authorization.startsWith(`AWS4-HMAC-SHA256 Credential=${KEY_ID}/`)));
 
     const html = await statusHtml();
-    assert.match(html, new RegExp(`Saves your encrypted backups to bucket ${BUCKET} at Cloudflare R2`));
+    assert.match(html, new RegExp(`Saved to bucket ${BUCKET} at Cloudflare R2`));
     const total = names.reduce((s, n) => s + objects.get(n)!.body.length, 0);
     assert.ok(total > 6 * 1024 * 1024);
-    assert.match(html, new RegExp(`Last upload \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC: a backup of ${(total / 1024 / 1024).toFixed(1)} MB in ${names.length} files`));
-    assert.match(html, /<details><summary>Technical details<\/summary>/);
+    assert.match(html, new RegExp(`Last backup \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC[\\s\\S]*: ${(total / 1024 / 1024).toFixed(1)} MB in ${names.length} files`));
+    assert.match(html, /<details class="kit-more"><summary>Details for your developer<\/summary>/);
     assert.ok(!html.includes(SECRET) && !html.includes(KEY_ID));
   });
 

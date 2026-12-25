@@ -1,0 +1,14 @@
+{
+  "contractVersion": "0.7",
+  "name": "design-kit",
+  "displayName": "Design kit",
+  "version": "1.0.0",
+  "description": "Ready-made parts for what plugins draw: cards, status, facts, numbers, notes, empty screens and more. They follow the active theme, so every plugin looks like the same app.",
+  "author": {
+    "name": "opensignoff catalog",
+    "url": "https://github.com/morshedgit/opensignoff"
+  },
+  "scopes": [],
+  "actions": [],
+  "kit": true
+}

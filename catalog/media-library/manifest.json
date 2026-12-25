@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "media-library",
   "displayName": "Media Import",
-  "version": "2.2.0",
-  "description": "Copy images and files from a listed website (Unsplash, Pexels) into Media, plus an interactive Gallery & Lightbox view for browsing files.",
+  "version": "2.3.0",
+  "description": "Copies pictures from sites such as Unsplash into Media. Copy images and files from a listed website (Unsplash, Pexels) into Media, plus an interactive Gallery & Lightbox view for browsing files.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"

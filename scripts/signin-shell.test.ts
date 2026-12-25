@@ -73,6 +73,16 @@ describe("sign-in providers in the app", () => {
     assert.equal(left.length, 1);
   });
 
+  test("a second provider of one's own starts with a free short name, in its address too", async () => {
+    const used = { id: "sso", label: "Work", config: { kind: "oidc", issuer: "https://id.example.com" }, clientId: "c", trustEmails: false, enabled: true, secretSet: true, linked: 0, callbackUrl: "https://app.example.com/api/signin/sso/callback" };
+    const settings = { passwords: true, providers: [used], presets: [{ id: "custom", label: "Custom", custom: true, trustEmails: false, note: "", config: { kind: "oidc" } }], fields: [], available: true, callbackPattern: "https://app.example.com/api/signin/{id}/callback", strandedIfOff: [] } as unknown as SigninSettings;
+    const view = new SigninViews({ client: { signinSettings: async () => settings } as unknown as KernelClient, onChange: () => {}, leave: () => {}, onSignedIn: () => {} });
+    await byId(await view.settings(owner), "preset-custom")!.on.click!();
+    const page = await view.settings(owner);
+    assert.equal(byId(page, "f-signin-provider-id")!.attrs.value, "sso-2");
+    assert.ok(textContent(byId(page, "callback-address")!).includes("/signin/sso-2/callback"));
+  });
+
   test("Settings, Sign-in: one form from the kernel's fields; the secret is sent once and never shown", async () => {
     const settings: SigninSettings = {
       passwords: true,
@@ -99,13 +109,17 @@ describe("sign-in providers in the app", () => {
     let n = 0;
     const view = new SigninViews({ client, onChange: () => void n++, leave: () => {}, onSignedIn: () => {} });
     let page = await view.settings(owner);
-    assert.match(textContent(byId(page, "provider-google")!), /Google.*OpenID Connect.*On.*2.*\/api\/signin\/google\/callback/);
+    assert.match(textContent(byId(page, "provider-google")!), /Google.*On.*2/);
     assert.equal(byId(page, "signin-unavailable"), undefined);
     await byId(page, "preset-github")!.on.click!();
     page = await view.settings(owner);
     const form = byId(page, "form-signin-provider")!;
     assert.equal(textContent(byId(page, "callback-address")!).includes("https://app.example.com/api/signin/github/callback"), true);
-    // Only the fields of the preset's kind, filled in from it.
+    // The two values the provider gives are asked for; what the preset fills
+    // in is there, folded, and sent with them.
+    const shown = findAll(form, (e) => e.tag === "input").map((e) => e.attrs.name).filter((n) => !findAll(byId(form, "signin-more")!, (e) => e.attrs.name === n).length);
+    assert.deepEqual(shown, ["clientId", "clientSecret"]);
+    assert.equal(byId(form, "signin-more")!.attrs.open, undefined);
     assert.ok(byId(form, "f-signin-provider-authorizeUrl"));
     assert.equal(byId(form, "f-signin-provider-issuer"), undefined);
     assert.equal(byId(form, "f-signin-provider-tokenUrl")!.attrs.value, "https://a.example.com/token");
@@ -121,12 +135,11 @@ describe("sign-in providers in the app", () => {
     ]);
     page = await view.settings(owner);
     assert.ok(!textContent(page).includes("s3cret"));
-    assert.match(textContent(page), /GitHub is added/);
+    assert.match(textContent(page), /GitHub is on/);
     // Without an app host: said plainly, and no callback address.
     const none = new SigninViews({ client: { signinSettings: async () => ({ ...settings, available: false, callbackPattern: null, providers: [{ ...settings.providers[0], callbackUrl: null }] }) } as unknown as KernelClient, onChange: () => {}, leave: () => {}, onSignedIn: () => {} });
     const bare = await none.settings(owner);
     assert.match(textContent(byId(bare, "signin-unavailable")!), /no app host/);
-    assert.match(textContent(byId(bare, "provider-google")!), /None \(no app host\)/);
     // Not an Owner: nothing to see.
     assert.match(textContent(await view.settings({ ...owner, role: "marketer" })), /Only an Owner/);
   });

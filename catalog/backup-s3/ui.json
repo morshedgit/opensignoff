@@ -11,7 +11,7 @@
           "id": "status",
           "title": "Backups in your bucket",
           "source": "statusView",
-          "height": 640
+          "height": 300
         }
       ]
     }

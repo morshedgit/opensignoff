@@ -36,8 +36,18 @@
             "$ref": "#/$defs/label"
           },
           "settings": {
-            "description": "true: the page is also an entry of the menu's Settings area, under Plugin settings, named for the plugin, for the people who see Settings (Owners and Marketers). A page manages the plugin itself (its settings, connections, hosts, import and sync status, logs, one-time setup) and appears on the plugin's own screen; what the plugin keeps for the user is a store kind. A page has no menu: one is refused (ui.page-menu).",
+            "description": "true: the page is also an entry of the menu's Settings area, under Plugin settings, named for the plugin, for the people who see Settings (Owners and Marketers). A page without a menu manages the plugin itself (its settings, connections, hosts, import and sync status, logs, one-time setup) and appears on the plugin's own screen; what the plugin keeps for the user is a store kind, or a page with a menu.",
             "type": "boolean"
+          },
+          "menu": {
+            "description": "A whole page in the app's menu, for content that is not a stored list (posts read from a feed, a calendar, an import). It is not shown on the plugin's own screen and cannot also be a settings page. section: the menu area it goes in, one already there when it fits, Contacts and Media included. order sorts the entries of an area, lower first.",
+            "type": "object",
+            "required": ["section"],
+            "additionalProperties": false,
+            "properties": {
+              "section": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "order": { "type": "integer", "minimum": 0, "maximum": 1000 }
+            }
           },
           "components": {
             "type": "array",

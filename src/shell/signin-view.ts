@@ -23,6 +23,8 @@ export type SigninViewOptions = {
 
 type Status = { kind: "ok" | "error"; messages: string[]; keep?: Record<string, string> };
 const str = (v: string | boolean | undefined): string => (typeof v === "string" ? v : "");
+// What the kernel's Microsoft preset leaves open in its address.
+const TENANT = "TENANT-ID";
 const ROLE_WORD = { owner: "Owner", marketer: "Marketer", staff: "Staff" } as const;
 
 // What the callback's redirect says (worker/kernel/api.ts), in plain words.
@@ -362,7 +364,7 @@ export class SigninViews {
       h(
         "p",
         { class: "muted" },
-        "Let your team sign in with an account they already have, as well as or instead of a password. It stays invite-only: a provider signs in only someone you added on the Team page who has joined, found by the account they linked (accepting their invite with it, or from their Profile), or, for a provider whose confirmed emails you trust, by the account's confirmed email when it is the one you added.",
+        "Let your team sign in with an account they already have. Only people you added on the Team page can sign in, whichever way they use.",
       ),
       statusBox(this.#status.get("settings"), "Could not change the sign-in settings."),
       h("h2", {}, "Passwords"),
@@ -370,10 +372,10 @@ export class SigninViews {
         "div",
         { class: "card", id: "password-switch" },
         h("p", {}, s.passwords ? "Password sign-in is allowed." : "Password sign-in is turned off: people sign in only with a provider."),
-        h("p", { class: "muted" }, "It can be turned off only when every Owner has linked a provider. The setup token can always set a new Owner password, which turns it back on (Recover an Owner's sign-in, on the sign-in page)."),
+        h("p", { class: "muted" }, "You can turn it off once every Owner has another way to sign in. An Owner who gets locked out can come back with the setup token, on the sign-in page."),
         this.#passwordSwitch(s),
       ),
-      h("h2", {}, "Providers"),
+      h("h2", {}, "Other ways to sign in"),
       s.available
         ? null
         : h(
@@ -385,7 +387,7 @@ export class SigninViews {
         ? h(
             "table",
             { class: "table card", id: "signin-providers-table" },
-            h("thead", {}, h("tr", {}, ["Name", "Kind", "Status", "People linked", "Callback address", ""].map((c) => h("th", { scope: "col" }, c)))),
+            h("thead", {}, h("tr", {}, ["Name", "Status", "People linked", ""].map((c) => h("th", { scope: "col" }, c)))),
             h(
               "tbody",
               {},
@@ -394,10 +396,8 @@ export class SigninViews {
                   "tr",
                   { id: `provider-${p.id}` },
                   h("td", {}, p.label),
-                  h("td", {}, p.config.kind === "oidc" ? "OpenID Connect" : "OAuth 2.0"),
                   h("td", {}, !p.secretSet ? "No client secret" : p.enabled ? "On" : "Off"),
                   h("td", {}, String(p.linked)),
-                  h("td", {}, p.callbackUrl ? h("code", {}, p.callbackUrl) : "None (no app host)"),
                   h(
                     "td",
                     {},
@@ -411,16 +411,16 @@ export class SigninViews {
               ),
             ),
           )
-        : h("p", { class: "muted" }, "No providers yet."),
+        : h("p", { class: "muted" }, "None yet."),
       editing ? this.#form(s, editing) : null,
       editing
         ? null
         : [
-            h("h2", {}, "Add a provider"),
+            h("h2", {}, "Add another way"),
             h(
               "div",
               { class: "buttons", id: "signin-presets" },
-              s.presets.map((p) => hOn("button", { type: "button", id: `preset-${p.id}` }, { click: () => ((this.#editing = { preset: p.id }), this.#status.delete("form"), this.#o.onChange()) }, p.label)),
+              s.presets.map((p) => hOn("button", { type: "button", id: `preset-${p.id}` }, { click: () => ((this.#editing = { preset: p.id }), this.#status.delete("form"), this.#o.onChange()) }, p.custom ? (p.config.kind === "oidc" ? "Another provider" : "Another provider (OAuth 2.0)") : p.label)),
             ),
           ],
     );
@@ -460,61 +460,63 @@ export class SigninViews {
     );
   }
 
-  // One form for every provider: its fields come from the kernel's list for
-  // the provider's kind.
+  // What only this person can give comes first: the two values the provider
+  // hands out, and a value a preset leaves open (Microsoft's directory, any
+  // other provider's address). What the kernel already knows for a provider is
+  // sent as it is and never shown; the rest is folded, for a developer.
   #form(s: SigninSettings, editing: { preset: string } | { id: string }): VNode {
     const current = "id" in editing ? s.providers.find((p) => p.id === editing.id) : undefined;
-    const preset: SigninPreset | undefined = "preset" in editing ? s.presets.find((p) => p.id === editing.preset) : undefined;
+    const preset: SigninPreset | undefined = s.presets.find((p) => p.id === ("preset" in editing ? editing.preset : editing.id));
+    const named = preset && !preset.custom ? preset : undefined;
     const state = this.#status.get("form");
     const config: SigninConfig = current?.config ?? preset?.config ?? { kind: "oidc" };
     const keep = (k: string, fallback = "") => state?.keep?.[k] ?? fallback;
-    const named = preset && !preset.custom ? preset : undefined;
-    const shortName = keep("id", named?.id ?? "");
-    const callback = current ? current.callbackUrl : (s.callbackPattern?.replace("{id}", shortName || "<short name>") ?? null);
+    // A free one, so the address shown is the one it will have.
+    const free = ["sso", ...Array.from({ length: 98 }, (_, i) => `sso-${i + 2}`)].find((x) => !s.providers.some((p) => p.id === x)) ?? "sso";
+    const shortName = keep("id", named?.id ?? free);
+    const callback = current ? current.callbackUrl : (s.callbackPattern?.replace("{id}", shortName || free) ?? null);
     const trust = state?.keep ? state.keep.trustEmails === "yes" : (current?.trustEmails ?? preset?.trustEmails ?? false);
     const fields = s.fields.filter((f) => f.kinds.includes(config.kind));
+    // A preset's address with a part only this business knows.
+    const tenant = named?.config.issuer?.includes(TENANT) ? (config.issuer ?? "").replace(/^https:\/\/[^/]+\//, "").replace(/\/v2\.0$/, "").replace(TENANT, "") : null;
+    // Everything a named provider's preset fills in is folded; another
+    // provider's required addresses are asked for.
+    const asked = named ? [] : fields.filter((f) => f.required);
+    const folded = fields.filter((f) => !asked.includes(f) && !(tenant !== null && f.key === "issuer"));
+    const name = current?.label ?? named?.label ?? "the provider";
     return h(
       "div",
       { class: "card", id: "signin-provider-form" },
-      h("h2", {}, current ? `Change ${current.label}` : `Add ${preset?.label ?? "a provider"}`),
-      preset?.note ? h("p", { class: "muted", id: "preset-note" }, preset.note) : null,
-      h(
-        "p",
-        { id: "callback-address" },
-        "Callback address to give the provider: ",
-        callback ? h("code", {}, callback) : "none until this deploy has an app host",
-        current ? null : h("small", { class: "muted" }, " (with the short name below)"),
-      ),
-      statusBox(state, "Could not save the provider."),
+      h("h2", {}, current ? `Change ${current.label}` : named ? `Sign in with ${named.label}` : "Another provider"),
+      current ? null : h("h3", {}, `1. Set it up at ${name}`),
+      preset?.note && !current ? h("p", { class: "muted", id: "preset-note" }, preset.note) : null,
+      h("p", { id: "callback-address" }, "Address to paste there: ", callback ? h("code", {}, callback) : "none until this app has its own address"),
+      current ? null : h("h3", {}, "2. Bring back what it gives you"),
+      statusBox(state, "Could not save."),
       hOn(
         "form",
         { class: "form", id: "form-signin-provider" },
-        { submit: (v) => this.save(v, config.kind, current) },
-        field("signin-provider", "label", "Name on the button", { type: "text", required: true, autocomplete: "off", value: keep("label", current?.label ?? named?.label ?? "") }),
-        current ? null : field("signin-provider", "id", "Short name", { type: "text", autocomplete: "off", value: shortName }, "Lowercase letters, digits and dashes. It is part of the callback address and cannot be changed later."),
-        fields.map((f) => this.#configField(f, keep(f.key, config[f.key] ?? ""))),
+        { submit: (v) => this.save(v, config.kind, current, tenant !== null ? named : undefined) },
+        tenant !== null ? field("signin-provider", "tenant", "Directory (tenant) ID", { type: "text", autocomplete: "off", required: true, value: keep("tenant", tenant) }, "On the overview page of your registration.") : null,
+        asked.map((f) => this.#configField(f, keep(f.key, config[f.key] ?? ""))),
         field("signin-provider", "clientId", "Client ID", { type: "text", required: true, autocomplete: "off", value: keep("clientId", current?.clientId ?? "") }),
-        field(
-          "signin-provider",
-          "clientSecret",
-          "Client secret",
-          { type: "password", autocomplete: "off", required: !current },
-          current
-            ? "Leave it empty to keep the one saved, unless you change the kind, an address or an account field: that ends every link to this provider and needs the secret again. It is kept encrypted and never shown again."
-            : "Kept encrypted and never shown again.",
-        ),
+        field("signin-provider", "clientSecret", "Client secret", { type: "password", autocomplete: "off", required: !current }, current ? "Leave it empty to keep the one saved. Changing an address needs it again." : "Kept locked away and never shown again."),
         h(
-          "div",
-          { class: "field check" },
-          h("input", { id: "f-signin-provider-trustEmails", name: "trustEmails", type: "checkbox", checked: trust }),
-          h("label", { for: "f-signin-provider-trustEmails" }, "Trust this provider's confirmed emails"),
+          "details",
+          { class: "field", id: "signin-more" },
+          h("summary", {}, "Details for your developer"),
+          field("signin-provider", "label", "Name on the button", { type: "text", autocomplete: "off", value: keep("label", current?.label ?? named?.label ?? "Single sign-on") }),
+          current ? null : field("signin-provider", "id", "Short name", { type: "text", autocomplete: "off", value: shortName || free }, "Part of the address to paste at the provider. It cannot be changed later."),
+          folded.map((f) => this.#configField(f, keep(f.key, config[f.key] ?? ""))),
           h(
-            "small",
-            { class: "muted" },
-            "On: someone you invited can sign in with an account whose email the provider confirmed is theirs, without linking it first. Off: only accounts people linked sign in (when they accept their invite with it, or from their Profile).",
+            "div",
+            { class: "field check" },
+            h("input", { id: "f-signin-provider-trustEmails", name: "trustEmails", type: "checkbox", checked: trust }),
+            h("label", { for: "f-signin-provider-trustEmails" }, "Trust this provider's confirmed emails"),
+            h("small", { class: "muted" }, "On: someone you invited can sign in when the provider confirms their email. Off: they link the account first, from their invite or Profile."),
           ),
         ),
-        h("button", { type: "submit", class: "primary" }, current ? "Save" : "Add the provider"),
+        h("button", { type: "submit", class: "primary" }, current ? "Save" : "Turn on"),
         " ",
         hOn("button", { type: "button", id: "signin-form-cancel" }, { click: () => ((this.#editing = null), this.#status.delete("form"), this.#o.onChange()) }, "Cancel"),
       ),
@@ -535,10 +537,11 @@ export class SigninViews {
     return field("signin-provider", f.key, f.label, { type: "text", autocomplete: "off", required: !!f.required, value }, f.help);
   }
 
-  async save(v: FormValues, kind: "oidc" | "oauth2", current?: SigninProvider): Promise<void> {
+  async save(v: FormValues, kind: "oidc" | "oauth2", current?: SigninProvider, tenantOf?: SigninPreset): Promise<void> {
     const values: Record<string, string> = {};
     for (const [k, x] of Object.entries(v)) if (typeof x === "string" && k !== "clientSecret") values[k] = x.trim();
-    const { label = "", id = "", clientId = "", ...rest } = values;
+    const { label = "", id = "", clientId = "", tenant = "", ...rest } = values;
+    if (tenantOf) rest.issuer = (tenantOf.config.issuer ?? "").replace(TENANT, tenant);
     const config: Record<string, string> = { kind };
     for (const [k, x] of Object.entries(rest)) if (x !== "") config[k] = x;
     const secret = str(v.clientSecret);
@@ -549,7 +552,7 @@ export class SigninViews {
       else await this.#o.client.addSigninProvider({ label, clientId, trustEmails, config: config as SigninConfig, clientSecret: secret, ...(id ? { id } : {}) });
       this.#editing = null;
       this.#status.delete("form");
-      this.#status.set("settings", { kind: "ok", messages: [current ? `${label} is saved.` : `${label} is added. Its button is on the sign-in page.`] });
+      this.#status.set("settings", { kind: "ok", messages: [current ? `${label} is saved.` : `${label} is on. Its button is on the sign-in page.`] });
     } catch (err) {
       this.#status.set("form", { kind: "error", messages: errorMessages(err), keep: values });
     }

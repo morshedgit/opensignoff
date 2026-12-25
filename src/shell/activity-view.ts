@@ -11,6 +11,7 @@
 //
 // Titles and messages can quote a plugin or a person: they are text, with
 // hidden characters shown as markers.
+import { homeTabs } from "./home-view.ts";
 import type { ActivityInfo, ActivityNotice, ActivitySummary, KernelClient } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, type VNode } from "./vdom.ts";
@@ -59,13 +60,14 @@ export class ActivityView {
     try {
       r = await this.#client.listActivity();
     } catch (err) {
-      return h("section", {}, h("h1", {}, "Activity"), errorBox("Could not load the activity.", errorMessages(err)));
+      return h("section", {}, h("h1", {}, "Home"), homeTabs("activity"), errorBox("Could not load the activity.", errorMessages(err)));
     }
     return h(
       "section",
       { class: "activity" },
-      h("h1", {}, "Activity"),
-      h("p", { class: "muted" }, "Work that goes on after it was started: emails being sent under an approval, workflows, longer plugin work and approvals waiting. Running work and what finished in the last 7 days, newest first. This page updates by itself while something runs."),
+      h("h1", {}, "Home"),
+      homeTabs("activity"),
+      h("p", { class: "muted" }, "What is running now and what finished in the last 7 days. It updates by itself."),
       this.list(r.activity),
     );
   }

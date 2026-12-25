@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { acceptInvite, beginAttempt, checkLogin, createSession, disableUser, dropLoginsExcept, getUser, inviteUser, ipGroup, LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP, moveLogins, reissueInvite, sessionUser, setupOwner, type User } from "../worker/kernel/identity.ts";
-import { createMcpGrant, createMcpToken, mcpTokenUser, tokenRowUser } from "../worker/kernel/mcp-tokens.ts";
+import { createMcpGrant, createMcpToken, mcpTokenUser, setMcpTokenMayBuild, tokenRowUser } from "../worker/kernel/mcp-tokens.ts";
 import { listNotifications } from "../worker/kernel/team.ts";
 import {
   addProvider,
@@ -557,6 +557,15 @@ describe("sign-in providers: links, trust and changes", () => {
     await assert.rejects(updateProvider(env, owner, "example-id", { config: moved, clientSecret: "secret-3" }), /leave an Owner with no way to sign in/);
     assert.equal((await myLogins(env, owner)).logins.length, 1, "the Owner's link is kept");
     assert.equal(await readSecret(env, "_kernel", "signin:example-id"), "the-secret", "the secret is unchanged");
+  });
+
+  test("daily work only stays when an AI app signs in again, under the same client id or a new one", async () => {
+    const first = (await createMcpGrant(env, owner.id, "client-1", "Some AI"))!;
+    assert.equal(first.mayBuild, true);
+    assert.ok((await setMcpTokenMayBuild(env, first.id, { mayBuild: false })).ok);
+    assert.equal((await createMcpGrant(env, owner.id, "client-1", "Some AI"))!.mayBuild, false);
+    assert.equal((await createMcpGrant(env, owner.id, "client-2", "Some AI"))!.mayBuild, false, "it registered afresh");
+    assert.equal((await createMcpGrant(env, owner.id, "client-3", "Another AI"))!.mayBuild, true);
   });
 
   test("removing a provider ends the sessions and MCP tokens of the people it leaves with no way in", async () => {

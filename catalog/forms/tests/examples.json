@@ -1,0 +1,16 @@
+{
+ "forms.form": [
+  {
+   "name": "Newsletter sign-up",
+   "slug": "newsletter",
+   "consentText": "Email me the monthly newsletter.",
+   "tags": "newsletter",
+   "html": "<form style=\"font:16px/1.5 sans-serif;display:grid;gap:12px;max-width:380px;padding:24px\"><label>Your name <input name=\"name\"></label><label>Email <input type=\"email\" name=\"email\" required></label><label><input type=\"checkbox\" name=\"consent\"> Email me the monthly newsletter.</label><button>Sign up</button></form>"
+  },
+  {
+   "name": "A very long name that somebody will certainly type one day because nobody ever told them that names should be short",
+   "slug": "empty-one",
+   "html": "<p>Nothing here yet</p>"
+  }
+ ]
+}

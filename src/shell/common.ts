@@ -1,7 +1,7 @@
 // Small view helpers shared by the plugin view and the approval inbox.
 import { KernelApiError } from "./client.ts";
 import { formatValue, plain, type FormatOptions } from "./format.ts";
-import { h, type VNode } from "./vdom.ts";
+import { h, hOn, type Child, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
 // A date, or a date and time, as a `time` element: the stylesheet keeps one
@@ -25,6 +25,27 @@ export function statNote(result: unknown): VNode | null {
   // Cut by characters, never inside a surrogate pair.
   const chars = Array.from(reveal(note.trim(), { newlines: false }));
   return h("small", { class: "muted stat-note" }, chars.length > STAT_NOTE_MAX ? `${chars.slice(0, STAT_NOTE_MAX - 3).join("")}...` : chars.join(""));
+}
+
+// What most people never need is folded under a line that says what it is.
+// Which folds the person opened is kept, so drawing the page again leaves
+// them as they were. `button`: the line looks like a button, for a form that
+// opens only when it is asked for.
+export class Folds {
+  readonly #open = new Map<string, boolean>();
+  clear(): void {
+    this.#open.clear();
+  }
+  node(id: string, title: string, body: Child, o: { open?: boolean; button?: boolean } = {}): VNode {
+    return hOn("details", { id, class: o.button ? "fold ask" : "fold", open: this.#open.get(id) ?? o.open === true }, { toggle: (open) => void this.#open.set(id, open) }, h("summary", {}, title), body);
+  }
+}
+
+// A plugin's description, up to its first sentence: what it is for.
+export function firstSentence(text: string): string {
+  const said = reveal(text, { newlines: false });
+  const end = said.search(/[.:]\s/);
+  return end > 0 ? `${said.slice(0, end)}.` : said;
 }
 
 export function errorBox(title: string, problems: readonly string[]): VNode {

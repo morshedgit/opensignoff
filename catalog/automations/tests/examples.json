@@ -1,0 +1,53 @@
+{
+ "automations.flow": [
+  {
+   "name": "Welcome new readers",
+   "trigger": {
+    "event": "crm.contact.tagged",
+    "filter": "newsletter"
+   },
+   "flow": {
+    "steps": [
+     {
+      "send": {
+       "template": "@templates.template"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "A very long name that somebody will certainly type one day because nobody ever told them that names should be short",
+   "trigger": {
+    "event": "crm.contact.created",
+    "filter": "*"
+   },
+   "flow": {
+    "steps": [
+     {
+      "send": {
+       "template": "@templates.template"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "automations.notice": [
+  {
+   "name": "Tell the team about a booking",
+   "trigger": {
+    "event": "crm.contact.tagged",
+    "filter": "booked"
+   },
+   "team": {
+    "addresses": [],
+    "roles": [
+     "owner"
+    ]
+   },
+   "subject": "New booking from {{contact.name|someone}}",
+   "text": "{{contact.name|someone}} asked for a table."
+  }
+ ]
+}

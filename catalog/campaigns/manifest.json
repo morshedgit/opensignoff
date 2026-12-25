@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "campaigns",
   "displayName": "Campaigns",
-  "version": "5.10.0",
-  "description": "Email one segment with one template. Prepare fixes who gets it and what they get, one approval covers everyone, and Send shows each person's result.",
+  "version": "5.11.0",
+  "description": "Send one email to a group of contacts, after someone approves it. Email one segment with one template. Prepare fixes who gets it and what they get, one approval covers everyone, and Send shows each person's result.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -151,7 +151,7 @@
               "sender",
               "text"
             ],
-            "samples": "campaign-samples"
+            "samples": "campaign-preview"
           },
           "audience": "audience",
           "sender": "sender"
@@ -542,6 +542,22 @@
       }
     },
     {
+      "name": "campaignPreview",
+      "kind": "query",
+      "title": "Preview for approval",
+      "description": "The email alone, as the first recipient gets it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
       "name": "campaignStats",
       "kind": "query",
       "title": "Campaign totals",
@@ -642,6 +658,10 @@
       "kinds": [
         "segments.segment"
       ],
+      "required": true
+    },
+    {
+      "plugin": "design-kit",
       "required": true
     }
   ]

@@ -432,22 +432,23 @@ async function onTrigger(event: PluginEvent, ctx: Ctx) {
 }
 
 // --- the samples View ----------------------------------------------------------
-const CHROME = `<style>
-.tx,.tx *{box-sizing:border-box}
-.tx{font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5;color:var(--os-text);background:var(--os-surface);padding:var(--os-space-sm) var(--os-space-md);border-bottom:1px solid var(--os-border)}
-.tx h2{font-family:var(--os-font-heading);font-size:var(--os-size-base);margin:0 0 var(--os-space-xs)}
-.tx-note{margin:0 0 var(--os-space-sm);padding:var(--os-space-xs) var(--os-space-sm);border-radius:var(--os-radius);background:var(--os-accent-soft);color:var(--os-text)}
-.tx-m{color:var(--os-muted)}
-.tx-p{margin:var(--os-space-sm) 0 0;padding:var(--os-space-sm);border:1px solid var(--os-border);border-radius:var(--os-radius);background:var(--os-bg)}
-.tx-p h3{margin:0;font-size:var(--os-size-sm)}
-.tx-p pre{margin:var(--os-space-xs) 0 0;font-family:var(--os-font-mono);white-space:pre-wrap;word-break:break-word}
-.tx-held{color:var(--os-danger);margin:var(--os-space-xs) 0 0}
-</style>`;
 const NOTE =
   "Transactional email: each person gets their own message about their own matter (a booking, a link, an account): a triggered email once each time its trigger fires for them, an email to a list once. It is sent without checking marketing consent, so it must not carry promotions. An address that hard-bounced is still never emailed, and the per-person daily limit still applies.";
 // Shown for the values an event carries: the card cannot know them ahead.
 const exampleValue = (name: string, ty: EventValueType | undefined) => (ty === "url" ? `https://example.com/${encodeURIComponent(name)}` : ty === "number" ? "42" : `(${name} from the event)`);
 const EXAMPLE: Person = { first_name: "Ann", name: "Ann Lee", email: "ann@example.com", phone: "", link: "https://example.com/your-booking", code: "A1B2C3", details: "Tuesday at 10:00" };
+
+// Who an email to a list goes to, in words.
+function whoWords(audience: unknown): string {
+  const aud = plain(audience);
+  if (Array.isArray(aud)) return aud.length === 1 ? "one contact" : `${aud.length} contacts`;
+  if (!aud || typeof aud !== "object") return "nobody yet";
+  const { tags, ...rest } = aud as Record<string, unknown>;
+  const named = Array.isArray(tags) ? tags.filter((x): x is string => typeof x === "string") : [];
+  const more = Object.keys(rest).some((k) => k !== "hasEmail" && k !== "limit");
+  if (!named.length) return "the contacts a search finds";
+  return `everyone tagged ${named.join(" and ")}${more ? ", narrowed by a search" : ""}`;
+}
 
 async function samplePeople(ctx: Ctx, t: StoredThing): Promise<string[]> {
   const ids = new Set<string>();
@@ -484,9 +485,77 @@ async function samplePeople(ctx: Ctx, t: StoredThing): Promise<string[]> {
   return [...ids].slice(0, 3);
 }
 
-function view(body: string) {
-  return { html: `${CHROME}<div class="tx">${body}</div>` };
+function view(body: string, box = "kit-page") {
+  return { html: `<div class="${box}">${body}</div>` };
 }
+
+// The notes, each person's text and the email as the first of them sees it. On
+// an approval, the card around it says the state and the sender.
+async function drawSamples(input: { id?: string }, ctx: Ctx, approval = false): Promise<{ html: string }> {
+  if (!input.id) return view(`<h2 class="kit-title">Transactional email</h2><p class="kit-note">${esc(NOTE)}</p><p class="kit-quiet">Open a triggered email or an email to a list to see it as its people get it.</p>`);
+  const t = await itemOf(ctx, input.id);
+  if (!t) return view(`<h2 class="kit-title">Not found</h2><p class="kit-quiet">No transactional email has that id.</p>`);
+  const e = emailOf(t);
+  const ids = await samplePeople(ctx, t);
+  const people: { label: string; p: Person }[] = [];
+  for (const id of ids) {
+    const p = await person(ctx, id);
+    if (p) people.push({ label: p.name || p.email || "(no name)", p });
+  }
+  if (people.length === 0) people.push({ label: `${EXAMPLE.name} (an example person)`, p: EXAMPLE });
+  const s = await ctx.env.GATE.status(t.id);
+  const state = s ? stateWords(s.state) : "not asked for approval yet";
+  // The event values it uses, with example values: each person's come
+  // with the event that sends them their email.
+  const trigEvent = t.kind === TRIGGERED ? (plain(t.data.trigger) as { event?: unknown } | null)?.event : undefined;
+  let checked: PlaceholderReport | null = null;
+  try {
+    checked = await report(ctx, e, typeof trigEvent === "string" ? trigEvent : undefined);
+  } catch {
+    // The card shows the email without the check.
+  }
+  const places: Places = new Map((checked?.places ?? []).map((p) => [p.at, p.where]));
+  const used = t.kind === TRIGGERED ? eventNames(e, places) : [];
+  let ev: EventValues = NO_EVENT;
+  let usesLine = "";
+  if (used.length) {
+    const event = typeof trigEvent === "string" ? trigEvent : "";
+    let types: Record<string, EventValueType> | null = null;
+    try {
+      types = event ? ((await declaredValues(ctx, event)) ?? null) : null;
+    } catch {
+      // The card shows the names without their types.
+    }
+    ev = { values: Object.fromEntries(used.map((u) => [u.name, exampleValue(u.name, types?.[u.name] ?? types?.["*"] ?? (u.address ? "url" : undefined))])), types };
+    const words = used.map((u) => {
+      const ty = types?.[u.name] ?? types?.["*"];
+      return `{{event.${u.name}}}${ty ? ` (${typeWords[ty]})` : ""}`;
+    });
+    usesLine = `<p class="kit-note" id="event-values">Uses values from the event that sends it: ${esc(words.join(", "))}. They come with each event, from whoever caused it (your website through a hook, or a visitor who sent a form), not from the contact; the examples below stand in for them. An event that does not carry one holds the email for that person.</p>`;
+  }
+  const blocks = people.map(({ label, p }) => {
+    const r = render(e, p, ev, places);
+    return `<h3 class="kit-title small">To ${esc(label)}${p.email ? ` &lt;${esc(p.email)}&gt;` : ""}</h3><p class="kit-quiet">Subject: ${esc(r.email.subject)}</p>${
+      r.missing.length ? `<p class="kit-note bad">Held for this person: it ${esc(`needs ${r.missing.map((f) => `{{${f}}}`).join(", ")}`)}, which they do not have.</p>` : ""
+    }<pre class="kit-text">${esc(r.email.text)}</pre>`;
+  });
+  const first = render(e, people[0].p, ev, places).email;
+  const bad = [...new Set((checked?.problems ?? []).filter((p) => p.code === "unknown").map((p) => p.placeholder ?? "{{"))];
+  const tone = s?.state === "active" ? "good" : s?.state === "pending" ? "wait" : "";
+  const head = `${approval ? "" : `<p><span class="kit-status ${tone}">${esc(state[0].toUpperCase() + state.slice(1))}</span> <span class="kit-quiet">From ${esc(str(t.data.sender) || "the default sender")}</span></p>`}${t.kind === LISTED ? `<p>Goes to ${esc(whoWords(t.data.audience))}.</p>` : ""}<p class="kit-note">${esc(NOTE)}</p>${usesLine}${
+    bad.length ? `<p class="kit-note bad">${esc(bad.join(", "))} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}.</p>` : ""
+  }`;
+  // The chrome goes just inside the email's own body, as the campaigns plugin does.
+  const bar = view(head + blocks.join("") + `<h3 class="kit-title small">The email as ${esc(people[0].label)} sees it</h3>`, "kit-above").html;
+  const open = first.html.match(/<body[^>]*>/i);
+  const out = open && open.index !== undefined ? first.html.slice(0, open.index + open[0].length) + bar + first.html.slice(open.index + open[0].length) : bar + first.html;
+  return { html: out.length > 200000 ? view(head + blocks.join("")).html : out };
+}
+
+// An approval's preview gets no design kit (another plugin's rules could hide
+// part of what is signed off), so what stands above the email there brings its
+// own few styles. The email is on white, as mail apps show it.
+const OWN_STYLE = `<style>html{color-scheme:light;background:Canvas}.kit-page,.kit-above{box-sizing:border-box;display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);background:var(--os-surface);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-base);line-height:1.55;text-align:left}.kit-above{border-bottom:1px solid var(--os-border)}.kit-above p,.kit-page p{margin:0}.kit-title{margin:0;color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-base);line-height:1.25}.kit-quiet{color:var(--os-muted);font-size:var(--os-size-sm)}.kit-note{padding:var(--os-space-sm) var(--os-space-md);border-radius:var(--os-radius);background:var(--os-fill);font-size:var(--os-size-sm)}.kit-note.bad{background:var(--os-danger-soft)}.kit-text{margin:0;padding:var(--os-space-md);border-radius:var(--os-radius);background:var(--os-fill);color:var(--os-text);font-family:var(--os-font-mono);font-size:var(--os-size-sm);white-space:pre-wrap;overflow-wrap:anywhere}</style>`;
 
 export default {
   actions: {
@@ -560,65 +629,14 @@ export default {
       const n = (q: string) => (ctx.sql.exec<{ n: number }>(q).one().n as number) ?? 0;
       return { sent: n("SELECT COUNT(*) AS n FROM deliveries WHERE status = 'sent'"), held: n("SELECT COUNT(*) AS n FROM deliveries WHERE status IN ('held', 'skipped', 'failed', 'refused', 'cancelled')") };
     },
-    // The approval card's samples and each item's own screen.
+    // Each item's own screen.
     async samples(input: { id?: string }, ctx: Ctx) {
-      if (!input.id) return view(`<h2>Transactional email</h2><p class="tx-note">${esc(NOTE)}</p><p class="tx-m">Open a triggered email or an email to a list to see it as its people get it.</p>`);
-      const t = await itemOf(ctx, input.id);
-      if (!t) return view(`<h2>Not found</h2><p class="tx-m">No transactional email has that id.</p>`);
-      const e = emailOf(t);
-      const ids = await samplePeople(ctx, t);
-      const people: { label: string; p: Person }[] = [];
-      for (const id of ids) {
-        const p = await person(ctx, id);
-        if (p) people.push({ label: p.name || p.email || "(no name)", p });
-      }
-      if (people.length === 0) people.push({ label: `${EXAMPLE.name} (an example person)`, p: EXAMPLE });
-      const s = await ctx.env.GATE.status(t.id);
-      const state = s ? stateWords(s.state) : "not asked for approval yet";
-      // The event values it uses, with example values: each person's come
-      // with the event that sends them their email.
-      const trigEvent = t.kind === TRIGGERED ? (plain(t.data.trigger) as { event?: unknown } | null)?.event : undefined;
-      let checked: PlaceholderReport | null = null;
-      try {
-        checked = await report(ctx, e, typeof trigEvent === "string" ? trigEvent : undefined);
-      } catch {
-        // The card shows the email without the check.
-      }
-      const places: Places = new Map((checked?.places ?? []).map((p) => [p.at, p.where]));
-      const used = t.kind === TRIGGERED ? eventNames(e, places) : [];
-      let ev: EventValues = NO_EVENT;
-      let usesLine = "";
-      if (used.length) {
-        const event = typeof trigEvent === "string" ? trigEvent : "";
-        let types: Record<string, EventValueType> | null = null;
-        try {
-          types = event ? ((await declaredValues(ctx, event)) ?? null) : null;
-        } catch {
-          // The card shows the names without their types.
-        }
-        ev = { values: Object.fromEntries(used.map((u) => [u.name, exampleValue(u.name, types?.[u.name] ?? types?.["*"] ?? (u.address ? "url" : undefined))])), types };
-        const words = used.map((u) => {
-          const ty = types?.[u.name] ?? types?.["*"];
-          return `{{event.${u.name}}}${ty ? ` (${typeWords[ty]})` : ""}`;
-        });
-        usesLine = `<p class="tx-note" id="event-values">Uses values from the event that sends it: ${esc(words.join(", "))}. They come with each event, from whoever caused it (your website through a hook, or a visitor who sent a form), not from the contact; the examples below stand in for them. An event that does not carry one holds the email for that person.</p>`;
-      }
-      const blocks = people.map(({ label, p }) => {
-        const r = render(e, p, ev, places);
-        return `<section class="tx-p"><h3>To ${esc(label)}${p.email ? ` &lt;${esc(p.email)}&gt;` : ""}</h3><p class="tx-m">Subject: ${esc(r.email.subject)}</p>${
-          r.missing.length ? `<p class="tx-held">Held for this person: it ${esc(`needs ${r.missing.map((f) => `{{${f}}}`).join(", ")}`)}, which they do not have.</p>` : ""
-        }<pre>${esc(r.email.text)}</pre></section>`;
-      });
-      const first = render(e, people[0].p, ev, places).email;
-      const bad = [...new Set((checked?.problems ?? []).filter((p) => p.code === "unknown").map((p) => p.placeholder ?? "{{"))];
-      const head = `<h2>${esc(t.name || "Transactional email")}</h2><p class="tx-note">${esc(NOTE)}</p><p class="tx-m">${esc(state[0].toUpperCase() + state.slice(1))}. From ${esc(str(t.data.sender) || "the default sender")}.</p>${usesLine}${
-        bad.length ? `<p class="tx-held">${esc(bad.join(", "))} ${bad.length === 1 ? "is not a merge field" : "are not merge fields"}.</p>` : ""
-      }`;
-      // The chrome goes just inside the email's own body, as the campaigns plugin does.
-      const bar = view(head + blocks.join("") + `<section class="tx-p"><h3>The email as ${esc(people[0].label)} sees it</h3></section>`).html;
-      const open = first.html.match(/<body[^>]*>/i);
-      const out = open && open.index !== undefined ? first.html.slice(0, open.index + open[0].length) + bar + first.html.slice(open.index + open[0].length) : bar + first.html;
-      return { html: out.length > 200000 ? view(head + blocks.join("")).html : out };
+      return drawSamples(input, ctx);
+    },
+    // The approval's preview: the same, with its own styles.
+    async approvalSamples(input: { id?: string }, ctx: Ctx) {
+      const r = await drawSamples(input, ctx, true);
+      return { html: OWN_STYLE + r.html };
     },
   },
   events: {

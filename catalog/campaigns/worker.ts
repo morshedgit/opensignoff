@@ -214,33 +214,8 @@ function stateWords(state: string): string {
 // Board lane for a decision that did not approve the campaign.
 const laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");
 
-// --- the samples View (theme-aware chrome around the fixed-colour email) ---
-const CHROME = `<style>
-.osx,.osx *{box-sizing:border-box}
-.osx{font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5;color:var(--os-text);background:var(--os-surface);border-bottom:1px solid var(--os-border);padding:var(--os-space-sm) var(--os-space-md)}
-.osx h2{font-family:var(--os-font-heading);font-size:var(--os-size-base);margin:0 0 var(--os-space-xs)}
-.osx-m{color:var(--os-muted)}
-.osx ul{list-style:none;margin:var(--os-space-xs) 0;padding:0;display:grid;gap:var(--os-space-xs)}
-.osx li{background:var(--os-bg);border:1px solid var(--os-border);border-radius:var(--os-radius);padding:var(--os-space-xs) var(--os-space-sm);word-break:break-word}
-.osx-pill{display:inline-block;border-radius:999px;padding:0 var(--os-space-sm);background:var(--os-accent-soft);color:var(--os-text);font-weight:600}
-.osx-tabs{display:flex;flex-wrap:wrap;gap:var(--os-space-xs);margin-top:var(--os-space-sm)}
-.osx-tabs a{padding:var(--os-space-xs) var(--os-space-sm);border-radius:var(--os-radius);border:1px solid var(--os-border);background:var(--os-bg);color:var(--os-accent);text-decoration:none;font-weight:600}
-.osx-plain{display:none;margin:0;padding:var(--os-space-md);background:var(--os-bg);color:var(--os-text);font-family:var(--os-font-mono);font-size:var(--os-size-sm);white-space:pre-wrap;word-break:break-word}
-.osx-plain:target{display:block}
-.osx-plain:target~.osx-mail{display:none}
-.osx-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--os-space-xs) var(--os-space-md)}
-.osx-state{font-family:var(--os-font-heading);font-size:var(--os-size-lg);font-weight:600}
-.osx-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle;background:var(--os-muted)}
-.osx-ok .osx-dot{background:var(--os-success)}.osx-warn .osx-dot{background:var(--os-warning)}.osx-bad .osx-dot{background:var(--os-danger)}
-.osx-why{margin:var(--os-space-xs) 0 0;color:var(--os-text)}
-.osx-next{margin:2px 0 0;color:var(--os-muted)}
-.osx-meta{margin-top:var(--os-space-sm);padding-top:var(--os-space-sm);border-top:1px solid var(--os-border);display:flex;flex-wrap:wrap;align-items:center;gap:var(--os-space-xs) var(--os-space-md);color:var(--os-muted)}
-.osx-meta b{color:var(--os-text);font-weight:600}
-.osx-chip{display:inline-block;border:1px solid var(--os-border);border-radius:999px;padding:0 var(--os-space-sm);color:var(--os-text)}
-.osx-empty{font-family:var(--os-font);color:var(--os-muted);background:var(--os-bg);padding:var(--os-space-xl) var(--os-space-md);text-align:center;min-height:100vh}
-.osx-empty h2{font-family:var(--os-font-heading);color:var(--os-text);font-size:var(--os-size-lg);margin:0 0 var(--os-space-xs)}
-</style>`;
-const emptyView = (title: string, body: string) => ({ html: `${CHROME}<div class="osx-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });
+// --- the samples View -------------------------------------------------------
+const emptyView = (title: string, body: string) => ({ html: `<div class="kit-page"><div class="kit-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>` });
 
 // --- email at a glance (list.card) ------------------------------------------
 // A card can't hold the email itself (no inline styles, only workspace
@@ -288,25 +263,23 @@ function glance(html: string, subject: string): Glance {
   if (!g.headline) g.headline = glanceText(subject, 90) || "Untitled email";
   return g;
 }
-function glanceCard(g: Glance, lines: { label: string; value: string }[]): string {
-  const bg = g.bg || "var(--os-canvas)";
-  const fg = g.fg || "var(--os-text)";
-  const accent = g.accent || "var(--os-accent)";
-  const css = `<style>
-.m{background:${bg};color:${fg};border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:132px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}
-.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:${accent}}
-.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
-.p{margin:0;font-size:12px;line-height:1.4;opacity:.78;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}
-.d dt{color:var(--os-muted)}
-.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-</style>`;
-  const e = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+// The card, in the design kit's parts. Only the email's own colours are set
+// here: they are a sample of the email, so no theme may change them.
+function glanceCard(g: Glance, status: { tone: "" | "good" | "wait" | "bad"; words: string } | null, lines: { label: string; value: string }[]): string {
+  // An email that sets a text colour and no background is read on white.
+  if (!g.bg && (g.fg || g.accent)) g = { ...g, bg: "#fff", fg: g.fg || "#1a1a1a" };
+  const paint = g.bg || g.fg ? `<style>.paint{${g.bg ? `background:${g.bg};` : ""}${g.fg ? `color:${g.fg}` : ""}}${g.accent ? `.paint .kit-glance-top{color:${g.accent}}` : ""}</style>` : "";
   const kept = lines.filter((l) => l.value);
-  return css + `<div class="m">${g.kicker ? `<p class="k">${e(g.kicker)}</p>` : ""}<p class="h">${e(g.headline)}</p>${g.pre ? `<p class="p">${e(g.pre)}</p>` : ""}</div>` +
-    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${e(l.label)}</dt><dd>${e(l.value)}</dd>`).join("")}</dl>` : "");
+  return `${paint}<div class="kit-card"><div class="kit-glance paint">${g.kicker ? `<p class="kit-glance-top">${esc(g.kicker)}</p>` : ""}<p class="kit-glance-title">${esc(g.headline)}</p>${g.pre ? `<p class="kit-glance-text">${esc(g.pre)}</p>` : ""}</div>` +
+    (status ? `<p><span class="kit-status ${status.tone}">${esc(status.words)}</span></p>` : "") +
+    (kept.length ? `<dl class="kit-facts">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "") + "</div>";
 }
 // --- end email at a glance --------------------------------------------------
+
+// An approval's preview gets no design kit (another plugin's rules could hide
+// part of what is signed off), so what stands above the email there brings its
+// own few styles. The email is on white, as mail apps show it.
+const ABOVE_STYLE = `<style>html{color-scheme:light;background:Canvas}.above{box-sizing:border-box;padding:var(--os-space-sm) var(--os-space-md);border-bottom:1px solid var(--os-border);background:var(--os-surface);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5;text-align:left}.above p{margin:0}</style>`;
 
 export default {
   actions: {
@@ -328,13 +301,13 @@ export default {
           eng.delivered ? `${eng.delivered} delivered` : "",
           eng.clicked ? `${eng.clicked} clicked` : "",
           eng.bounced ? `${eng.bounced} bounced` : "",
-        ].filter(Boolean).join(" · ");
-        cards[id] = { html: glanceCard(glance(merge(str(c.data.html), {}, true), subject || str(c.name)), [
-          { label: "Subject", value: subject || "Press Prepare to copy the template" },
-          { label: "To", value: n ? `${str(c.data.segmentName) || "segment"} · ${plural(n, "person", "people")}` : "" },
-          { label: "Progress", value: progress },
+        ].filter(Boolean).join(", ");
+        // Waiting is said by the app itself, under the card.
+        const tone = !s ? "" : str(c.data.status) === "sent" ? "good" : s.state === "active" ? "wait" : last && last.sent === 0 ? "bad" : "";
+        cards[id] = { html: glanceCard(glance(merge(str(c.data.html), {}, true), subject || str(c.name)), s?.state === "pending" ? null : { tone, words: progress }, [
+          { label: "To", value: n ? `${str(c.data.segmentName) || "segment"}, ${plural(n, "person", "people")}` : "" },
           { label: "Not sent", value: why.replace(/^Not sent: /, "") },
-          { label: "Engagement", value: engParts },
+          { label: "Results", value: engParts },
         ]) };
       }
       return { cards };
@@ -521,14 +494,29 @@ export default {
     async campaignEmpty(_input: Record<string, never>, _ctx: Ctx) {
       return emptyView(
         "No campaigns yet",
-        "Create a campaign, pick a template and a segment, press Prepare to snapshot both, Ask for approval, then Send — deliveries, clicks and bounces will appear automatically.",
+        "Pick a template and who gets it. Nothing is sent until someone approves it.",
       );
     },
     // The approval card's samples and the campaign's own preview.
+    // The approval's preview: the email alone, as the first person gets it. The
+    // card around it says who it goes to, from whom, and holds the plain text.
+    async campaignPreview(input: { id?: string }, ctx: Ctx) {
+      const c = input.id ? await ctx.env.STORE.get(KIND, input.id) : null;
+      const e = c ? emailOf(c) : null;
+      if (!c || !e || !e.html) return { html: `${ABOVE_STYLE}<div class="above"><p>There is no email to show yet.</p></div>` };
+      const [id] = strList(c.data.audience);
+      const p = id ? await person(ctx, id) : { first_name: "Ann", name: "Ann Lee", email: "ann@example.com" };
+      const first = render(e, p);
+      const bar = `${ABOVE_STYLE}<div class="above"><p><b>${esc(first.subject)}</b></p><p>As ${esc(p.name || p.email || "a reader")} gets it</p></div>`;
+      const open = first.html.match(/<body[^>]*>/i);
+      const at = open && open.index !== undefined ? open.index + open[0].length : 0;
+      const out = first.html.slice(0, at) + bar + first.html.slice(at);
+      return { html: out.length > 200000 ? `${ABOVE_STYLE}<div class="above"><p>This email is too long to preview here. Its text is under Content.</p></div>` : out };
+    },
     async campaignSamples(input: { id?: string }, ctx: Ctx) {
-      if (!input.id) return emptyView("Campaign preview", "Open any campaign under Marketing → Campaigns to preview its email.");
+      if (!input.id) return emptyView("Campaign preview", "Open any campaign under Marketing, Campaigns to preview its email.");
       const c = await ctx.env.STORE.get(KIND, input.id);
-      if (!c) return emptyView("Campaign not found", "Open a campaign under Marketing → Campaigns to see its email.");
+      if (!c) return emptyView("Campaign not found", "Open a campaign under Marketing, Campaigns to see its email.");
       const e = emailOf(c);
       if (!e.html) return emptyView(str(c.name) || "Campaign", "Pick a template and a segment, then press Prepare: the email shows here for the first people it goes to.");
       const audience = strList(c.data.audience);
@@ -542,20 +530,21 @@ export default {
       let tone = "", state = "", next = "";
       if (!n) { state = "Draft"; next = "Pick a template and a segment, then press Prepare to send."; }
       else if (!s) { state = "Ready"; next = "Press Ask for approval. Nothing is sent until it is approved."; }
-      else if (s.state === "pending") { tone = "osx-warn"; state = "Waiting for approval"; next = "An Owner or a Marketer approves it in Approvals."; }
+      else if (s.state === "pending") { tone = "wait"; state = "Waiting for approval"; next = "An Owner or a Marketer approves it in Approvals."; }
       else if (s.state === "active") {
         const sending = openRun(ctx, c.id);
-        tone = s.unsent.length === 0 ? "osx-ok" : "osx-warn";
+        tone = s.unsent.length === 0 ? "good" : "wait";
         state = sending ? `Sending: ${sending.sent} of ${plural(sending.total, "person", "people")} so far` : `Approved: ${s.sent} of ${plural(s.recipients, "person", "people")} sent`;
         next = sending ? "Progress also shows in Activity." : s.unsent.length ? "Press Send now to email the rest." : "Everyone approved has it. To send again, Make a copy.";
       } else {
-        tone = last && last.sent === 0 ? "osx-bad" : "";
+        tone = last && last.sent === 0 ? "bad" : "";
         state = last ? `${last.sent} of ${plural(last.total, "person", "people")} sent` : stateWords(s.state)[0].toUpperCase() + stateWords(s.state).slice(1);
         next = `The approval has ended (${stateWords(s.state)}). To try the people who did not get it, press Prepare to send, then Ask for approval. Nobody gets it twice.`;
       }
       const why = last ? reasonsLine(last) : "";
-      const names = people.map((p, i) => `<span class="osx-chip">${i === 0 ? "<b>" : ""}${esc(p.name || p.email || "(no name)")}${i === 0 ? "</b>" : ""}</span>`).join(" ");
-      const bar = `${CHROME}<div class="osx"><div class="osx-top ${tone}"><span class="osx-state"><span class="osx-dot"></span>${esc(state)}</span></div>${why ? `<p class="osx-why">${esc(why)}.</p>` : ""}<p class="osx-next">${esc(next)}</p><div class="osx-meta"><span>From <b>${esc(sender)}</b></span><span><b>${plural(n, "person", "people")}</b>${str(c.data.segmentName) ? ` in ${esc(str(c.data.segmentName))}` : ""}</span>${ids.length ? `<span>Preview as ${names}</span>` : ""}</div><nav class="osx-tabs"><a href="#osx-mail">Email</a><a href="#osx-plain">Plain text</a></nav></div><pre id="osx-plain" class="osx-plain">${esc(first.text)}</pre><div id="osx-mail" class="osx-mail">`;
+      // Where it stands, what is next, and the email as the first person gets it.
+      const to = `${plural(n, "person", "people")}${str(c.data.segmentName) ? ` in ${str(c.data.segmentName)}` : ""}`;
+      const bar = `<div class="kit-head"><div><p><span class="kit-status ${tone}">${esc(state)}</span></p>${why ? `<p>${esc(why)}.</p>` : ""}<p class="kit-quiet">${esc(next)}</p></div></div><div class="kit-head"><p>${esc(first.subject)}<br><span class="kit-quiet">${n ? `To ${esc(to)}, from ${esc(sender)}. ` : ""}Shown as ${esc(people[0].name || people[0].email || "a reader")} gets it</span></p><nav class="kit-tabs"><a href="#mail">Email</a><a href="#plain">Plain text</a></nav></div><pre id="plain" class="kit-text kit-other">${esc(first.text)}</pre><div id="mail" class="kit-main">`;
       const open = first.html.match(/<body[^>]*>/i);
       let out = open && open.index !== undefined ? first.html.slice(0, open.index + open[0].length) + bar + first.html.slice(open.index + open[0].length) : bar + first.html;
       out = /<\/body>/i.test(out) ? out.replace(/<\/body>/i, "</div></body>") : out + "</div>";

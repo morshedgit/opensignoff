@@ -17,9 +17,9 @@
 // repeats it.
 import { KernelApiError, type Invite, type KernelClient, type McpTokenInfo, type Role, type WorkspaceUser } from "./client.ts";
 import type { Copy, CopyOutcome } from "./clipboard.ts";
-import { errorBox, errorMessages, timeNode } from "./common.ts";
+import { errorBox, errorMessages, Folds, timeNode } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
-import { h, hOn, type Attrs, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, type Attrs, type Child, type FormValues, type VNode } from "./vdom.ts";
 
 // The kernel's own minimum (worker/kernel/identity.ts PASSWORD_MIN). The
 // shell checks it first so the person gets the message before a request.
@@ -80,6 +80,7 @@ export class AccountViews {
   // What the last Copy button on the token card did. It goes with the card.
   #copyNote: { what: Copied; outcome: CopyOutcome | "by-hand" } | null = null;
   #confirmRevoke: string | null = null;
+  readonly #folds = new Folds();
   #confirmDisable: string | null = null;
   #confirmEnable: string | null = null;
   // Bumped when the person leaves the page or the signed-in user changes. A
@@ -374,7 +375,7 @@ export class AccountViews {
       h(
         "p",
         { class: "muted" },
-        "Owner: everything, including this page, MCP tokens and every approval. Marketer and Staff: use the plugins, and approve only the sign-offs addressed to them. Marketers can also upload files, and over MCP preview plugins and request sign-offs.",
+        "An Owner can do everything. Marketers and Staff use the plugins and approve only what is addressed to them; Marketers can also add files.",
       ),
       statusBox(inviteState, "Could not invite."),
       hOn(
@@ -470,7 +471,7 @@ export class AccountViews {
       h(
         "span",
         {},
-        `${u.name} will be able to sign in again with their existing password, or with a new invite code if they never set one. Their old sessions and MCP tokens stay ended; make new MCP tokens on the MCP tokens page.`,
+        `${u.name} will be able to sign in again with their existing password, or with a new invite code if they never set one. Their old sessions and AI apps stay ended; connect their AI apps again on the AI apps page.`,
       ),
       hOn("button", { type: "button", class: "primary", id: `enable-now-${u.id}` }, { click: () => this.enable(u) }, "Enable now"),
       hOn("button", { type: "button", id: `enable-cancel-${u.id}` }, { click: () => ((this.#confirmEnable = null), this.#o.onChange()) }, "Cancel"),
@@ -507,13 +508,13 @@ export class AccountViews {
   // ------------------------------------------------------------ MCP tokens
 
   async tokens(me: WorkspaceUser): Promise<VNode> {
-    if (me.role !== "owner") return ownerOnly("MCP tokens");
+    if (me.role !== "owner") return ownerOnly("AI apps");
     let tokens: McpTokenInfo[];
     let users: WorkspaceUser[];
     try {
       [tokens, users] = await Promise.all([this.#o.client.listMcpTokens(), this.#o.client.listUsers()]);
     } catch (err) {
-      return h("section", {}, h("h1", {}, "MCP tokens"), errorBox("Could not load the tokens.", errorMessages(err)));
+      return h("section", {}, h("h1", {}, "AI apps"), errorBox("Could not load the tokens.", errorMessages(err)));
     }
     const byId = new Map(users.map((u) => [u.id, u]));
     const who = (id: string) => {
@@ -522,95 +523,91 @@ export class AccountViews {
     };
     const active = users.filter((u) => u.active);
     const newState = this.#forms.get("new-token");
+    const live = tokens.filter((t) => !t.revokedAt);
+    const ended = tokens.filter((t) => t.revokedAt);
     // Each date is a `time` element, so a cell keeps it on one line.
     const when = (v: string | null) => (v ? timeNode(v, "datetime", this.#o.format) : "Never");
     return h(
       "section",
       { class: "account" },
-      h("h1", {}, "MCP tokens"),
-      h(
-        "p",
-        { class: "muted" },
-        "A token lets an AI client (Claude Code, claude.ai or the Claude desktop app) use this workspace as one person, with that person's role. Anything it asks to send, publish or install still waits for a sign-off: in the approval inbox, or from the AI client itself if you let the token approve.",
-      ),
-      h(
-        "p",
-        { class: "muted", id: "oauth-note" },
-        `An AI app that signs in instead (ChatGPT, or Claude without a token) needs only the address ${this.#mcpUrl()}: the person signs in here and allows it, and it acts as them. Those sign-ins are listed here too, marked "Signed in"; they never may approve.`,
-      ),
+      h("h1", {}, "AI apps"),
+      h("p", { class: "muted" }, "Apps such as Claude and ChatGPT that work here for you. Whatever they send, publish or install still waits for approval."),
       this.#shownToken ? this.#tokenCard(this.#shownToken) : null,
-      statusBox(this.#forms.get("tokens"), "Could not change the token."),
-      h("p", { class: "muted", id: "may-approve-note" }, `May approve: ${MAY_APPROVE_HINT}`),
-      tokens.length
-        ? h(
-            "table",
-            { class: "table card", id: "tokens" },
-            h("thead", {}, h("tr", {}, ["Label", "Acts as", "Created", "Last used", "Status", "May approve", ""].map((c) => h("th", { scope: "col" }, c)))),
-            h(
-              "tbody",
-              {},
-              tokens.map((t) =>
-                h(
-                  "tr",
-                  { id: `token-${t.id}` },
-                  h("td", {}, t.label, t.clientId ? h("small", { class: "muted" }, " Signed in") : null),
-                  h("td", {}, who(t.userId)),
-                  h("td", {}, when(t.createdAt)),
-                  h("td", {}, when(t.lastUsedAt)),
-                  h("td", {}, t.revokedAt ? ["Revoked ", when(t.revokedAt)] : "Active"),
-                  h(
-                    "td",
-                    {},
-                    t.mayApprove ? "Yes " : "No ",
-                    t.revokedAt || t.clientId
-                      ? null
-                      : hOn("button", { type: "button", id: `approve-switch-${t.id}` }, { click: () => this.setMayApprove(t, !t.mayApprove) }, t.mayApprove ? "Turn off" : "Turn on"),
-                  ),
-                  h("td", {}, t.revokedAt ? null : this.#revokeControl(t)),
-                ),
-              ),
-            ),
-          )
-        : h("p", { class: "muted" }, "No tokens yet."),
-      h("h2", {}, "Create a token"),
-      statusBox(newState, "Could not create the token."),
-      active.length
-        ? hOn(
-            "form",
-            { class: "form card", id: "form-new-token" },
-            { submit: (v) => this.submitToken(v, users) },
-            h(
-              "div",
-              { class: "field" },
-              h("label", { for: "f-new-token-userId" }, "Acts as"),
-              h(
-                "select",
-                { id: "f-new-token-userId", name: "userId" },
-                active.map((u) => h("option", { value: u.id, selected: (newState?.keep?.userId ?? me.id) === u.id }, `${u.name} (${u.email}), ${ROLE_LABEL[u.role] ?? u.role}`)),
-              ),
-            ),
-            field("new-token", "label", "Label", { type: "text", autocomplete: "off", required: true, placeholder: "Claude on my laptop", value: newState?.keep?.label }, "So you can tell your tokens apart, for example the app and the computer it is on."),
-            h(
-              "div",
-              { class: "field check" },
-              h("label", { for: "f-new-token-mayApprove" }, h("input", { type: "checkbox", id: "f-new-token-mayApprove", name: "mayApprove", checked: newState?.keep?.mayApprove === "yes" }), " May approve from the AI client"),
-              h("small", { class: "muted" }, "Off unless you tick it. See the note above."),
-            ),
-            h("button", { type: "submit", class: "primary" }, "Create token"),
-          )
-        : h("p", { class: "muted" }, "No active users."),
+      statusBox(this.#forms.get("tokens"), "Could not change the app."),
+      this.#folds.node(
+        "connect-app",
+        "Connect an app",
+        [
+          h("h2", {}, "Sign in from the app"),
+          h("p", { id: "oauth-note" }, "In Claude or ChatGPT, add a connector with the address ", h("code", {}, this.#mcpUrl()), " and sign in when it asks. The app then acts as you."),
+          h("h2", {}, "Or use a token"),
+          h("p", { class: "muted" }, "For an app that can't sign in, such as Claude Code on a server."),
+          statusBox(newState, "Could not create the token."),
+          active.length ? this.#tokenForm(me, active, users, newState?.keep) : h("p", { class: "muted" }, "No active users."),
+        ],
+        { button: true, open: newState !== undefined },
+      ),
+      live.length ? h("ul", { class: "app-list", id: "tokens" }, live.map((t) => this.#appItem(t, who(t.userId), when))) : h("p", { class: "muted" }, "No app is connected yet."),
+      ended.length ? this.#folds.node("tokens-ended", ended.length === 1 ? "1 app you disconnected" : `${ended.length} apps you disconnected`, h("ul", {}, ended.map((t) => h("li", { id: `token-${t.id}` }, t.label, h("small", { class: "muted" }, " ", who(t.userId), ", disconnected ", when(t.revokedAt)))))) : null,
+    );
+  }
+
+  // One app: what it is, when it was last here and what it may do. What an
+  // Owner changes about it is folded.
+  #appItem(t: McpTokenInfo, who: string, when: (v: string | null) => Child): VNode {
+    const may = `${t.mayBuild === false ? "Daily work only" : "Daily work, and building plugins"}${t.mayApprove ? ". It may approve for you" : ""}`;
+    return h(
+      "li",
+      { id: `token-${t.id}`, class: "card step" },
+      h("strong", {}, t.label),
+      h("p", { class: "muted" }, "As ", who, t.lastUsedAt ? [", last used ", when(t.lastUsedAt)] : ", never used", "."),
+      h("p", {}, may, "."),
+      this.#folds.node(
+        `app-change-${t.id}`,
+        "Change or disconnect",
+        [
+          h("p", {}, t.mayBuild === false ? "It is not shown the tools that build plugins." : "You approve every plugin it builds."),
+          hOn("button", { type: "button", id: `build-switch-${t.id}` }, { click: () => this.setMayBuild(t, t.mayBuild === false) }, t.mayBuild === false ? "Allow building" : "Daily work only"),
+          t.clientId ? null : [h("p", { class: t.mayApprove ? "warn" : "muted" }, MAY_APPROVE_HINT), hOn("button", { type: "button", id: `approve-switch-${t.id}` }, { click: () => this.setMayApprove(t, !t.mayApprove) }, t.mayApprove ? "Stop it approving" : "Let it approve for me")],
+          h("p", { class: "muted small" }, t.clientId ? "Signed in " : "Token made ", when(t.createdAt), "."),
+          this.#revokeControl(t),
+        ],
+        { open: this.#confirmRevoke === t.id },
+      ),
+    );
+  }
+
+  #tokenForm(me: WorkspaceUser, active: readonly WorkspaceUser[], users: WorkspaceUser[], keep: Record<string, string> | undefined): VNode {
+    return hOn(
+      "form",
+      { class: "form", id: "form-new-token" },
+      { submit: (v) => this.submitToken(v, users) },
+      field("new-token", "label", "Name", { type: "text", autocomplete: "off", required: true, placeholder: "Claude on my laptop", value: keep?.label }),
+      h(
+        "div",
+        { class: "field" },
+        h("label", { for: "f-new-token-userId" }, "Acts as"),
+        h(
+          "select",
+          { id: "f-new-token-userId", name: "userId" },
+          active.map((u) => h("option", { value: u.id, selected: (keep?.userId ?? me.id) === u.id }, `${u.name}, ${ROLE_LABEL[u.role] ?? u.role} (${u.email})`)),
+        ),
+      ),
+      h("div", { class: "field check" }, h("input", { type: "checkbox", id: "f-new-token-mayBuild", name: "mayBuild", checked: keep?.mayBuild !== "no" }), h("label", { for: "f-new-token-mayBuild" }, "May build and change plugins"), h("small", { class: "muted" }, "Off: daily work only. You approve every plugin either way.")),
+      h("div", { class: "field check" }, h("input", { type: "checkbox", id: "f-new-token-mayApprove", name: "mayApprove", checked: keep?.mayApprove === "yes" }), h("label", { for: "f-new-token-mayApprove" }, "May approve for you"), h("small", { class: "muted", id: "may-approve-note" }, MAY_APPROVE_HINT)),
+      h("button", { type: "submit", class: "primary" }, "Create the token"),
     );
   }
 
   #revokeControl(t: McpTokenInfo): VNode {
     if (this.#confirmRevoke !== t.id) {
-      return hOn("button", { type: "button", class: "danger", id: `revoke-${t.id}` }, { click: () => ((this.#confirmRevoke = t.id), this.#o.onChange()) }, "Revoke");
+      return hOn("button", { type: "button", class: "danger", id: `revoke-${t.id}` }, { click: () => ((this.#confirmRevoke = t.id), this.#o.onChange()) }, "Disconnect");
     }
     return h(
       "div",
       { class: "confirm" },
-      h("span", {}, "Any AI client using this token is refused from now on."),
-      hOn("button", { type: "button", class: "danger", id: `revoke-now-${t.id}` }, { click: () => this.revoke(t) }, "Revoke now"),
+      h("span", {}, "It can do nothing here from now on."),
+      hOn("button", { type: "button", class: "danger", id: `revoke-now-${t.id}` }, { click: () => this.revoke(t) }, "Disconnect now"),
       hOn("button", { type: "button", id: `revoke-cancel-${t.id}` }, { click: () => ((this.#confirmRevoke = null), this.#o.onChange()) }, "Cancel"),
     );
   }
@@ -699,14 +696,14 @@ export class AccountViews {
   }
 
   async submitToken(v: FormValues, users: WorkspaceUser[]): Promise<void> {
-    const keep = { userId: str(v.userId), label: str(v.label).trim(), mayApprove: v.mayApprove === true ? "yes" : "" };
+    const keep = { userId: str(v.userId), label: str(v.label).trim(), mayApprove: v.mayApprove === true ? "yes" : "", mayBuild: v.mayBuild === false ? "no" : "" };
     if (!keep.userId || !keep.label) {
       this.#forms.set("new-token", { kind: "error", messages: [keep.userId ? "Enter a label." : "Choose who the token acts as."], keep });
       return this.#o.onChange();
     }
     const epoch = this.#epoch;
     try {
-      const r = await this.#o.client.createMcpToken(keep.userId, keep.label, keep.mayApprove === "yes");
+      const r = await this.#o.client.createMcpToken(keep.userId, keep.label, keep.mayApprove === "yes", keep.mayBuild !== "no");
       if (epoch !== this.#epoch) return;
       const u = users.find((x) => x.id === r.info.userId);
       this.#shownToken = { token: r.token, info: r.info, userLabel: u ? `${u.name} (${u.email})` : r.info.userId };
@@ -721,10 +718,20 @@ export class AccountViews {
     this.#o.onChange();
   }
 
+  async setMayBuild(t: McpTokenInfo, on: boolean): Promise<void> {
+    try {
+      await this.#o.client.setMcpTokenMayBuild(t.id, on);
+      this.#forms.set("tokens", { kind: "ok", messages: [on ? `"${t.label}" may now build and change plugins. You still approve each one.` : `"${t.label}" is for daily work only now.`] });
+    } catch (err) {
+      this.#forms.set("tokens", { kind: "error", messages: errorMessages(err) });
+    }
+    this.#o.onChange();
+  }
+
   async setMayApprove(t: McpTokenInfo, on: boolean): Promise<void> {
     try {
       await this.#o.client.setMcpTokenMayApprove(t.id, on);
-      this.#forms.set("tokens", { kind: "ok", messages: [on ? `An AI client with token "${t.label}" may now approve.` : `Token "${t.label}" may no longer approve; it gets the inbox link instead.`] });
+      this.#forms.set("tokens", { kind: "ok", messages: [on ? `"${t.label}" may now approve for you.` : `"${t.label}" may no longer approve. It gives you a link to Approvals instead.`] });
     } catch (err) {
       this.#forms.set("tokens", { kind: "error", messages: errorMessages(err) });
     }
@@ -734,7 +741,7 @@ export class AccountViews {
   async revoke(t: McpTokenInfo): Promise<void> {
     try {
       await this.#o.client.revokeMcpToken(t.id);
-      this.#forms.set("tokens", { kind: "ok", messages: [`Token "${t.label}" is revoked. Any AI client using it is refused from now on.`] });
+      this.#forms.set("tokens", { kind: "ok", messages: [`"${t.label}" is disconnected. It can do nothing here from now on.`] });
       // The shown token is gone too if it was this one.
       if (this.#shownToken?.info.id === t.id) {
         this.#shownToken = null;
@@ -750,7 +757,7 @@ export class AccountViews {
 
 // The approve switch, said plainly (docs/mcp.md section 5).
 const MAY_APPROVE_HINT =
-  "the AI client asks its user yes or no and that answer decides, but opensignoff cannot tell who answered. Anything that holds the token can approve whatever the person's role may decide. Off, the client gets the link to the approval inbox instead.";
+  "The app asks yes or no in its own chat, and that answer decides. We cannot tell who answered: whoever can use the app can approve whatever the person it acts as may. Off, it gives a link to Approvals instead.";
 
 function ownerOnly(title: string): VNode {
   return h("section", {}, h("h1", {}, title), h("p", { class: "notice error", role: "alert" }, "Only an Owner can open this page."));

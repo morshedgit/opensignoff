@@ -3,9 +3,8 @@
 //
 //   #/                          Home: a page of cards (issue #154)
 //   #/contacts                  contacts, the People tab: the list, add one (issues #218, #221)
-//   #/contacts/deletions        deletions on request (Owner, issues #163, #221)
-//   #/contacts/do-not-contact   the do-not-contact list (Owner, issues #189, #221)
-//   #/contacts/suppressions     the suppression list (Owner, issue #218)
+//   #/contacts/suppressed       who gets no marketing (Owner, issues #163, #189, #218)
+//   #/page/<plugin>/<page>      a page a plugin put in the menu
 //   #/contacts/<id>             one contact: details, consent per channel; Owner: delete on request (issues #163, #218)
 //   #/media[/<id>]              the workspace's files; one file's details (issue #288)
 //   #/approvals                 approvals waiting for a decision
@@ -23,7 +22,7 @@
 //   #/settings/backups          backups and restore (Owner, issue #351)
 //   #/settings/plugin/<name>/<page>  a plugin's page with settings: true (Owner, Marketer; issue #287)
 //   #/team                      workspace users and invites (Owner)
-//   #/tokens                    MCP tokens (Owner)
+//   #/tokens                    AI apps (Owner)
 //   #/settings/signin           sign-in providers and the password switch (Owner, issue #375)
 //   #/profile[/<note>]          your own sign-in: link and unlink providers (issue #375); AI apps signed in as you (issue #406)
 //   #/authorize/<handle>        an AI app asks to sign in as you over MCP: Allow or Deny (issue #406)
@@ -52,7 +51,7 @@ import type { FormatOptions } from "./format.ts";
 import { contactsTab, ContactsView, type After, type ContactsTab } from "./contacts-view.ts";
 import { ContactView } from "./contact-view.ts";
 import { SuppressionsView } from "./suppressions-view.ts";
-import { PluginView, settingsPageHref } from "./plugin-view.ts";
+import { menuPageHref, PluginView, settingsPageHref } from "./plugin-view.ts";
 import { PluginsHome } from "./plugins-home.ts";
 import { HomeView } from "./home-view.ts";
 import { EMPTY_NAV, loadNavData, menuSections, layoutOf, ownAreas, runningCount, settingsHref, sidebar, topBar, waitingCount, type Crumb, type MenuArea, type MenuFrame, type NavData } from "./nav.ts";
@@ -76,6 +75,7 @@ export type Route =
   | { kind: "catalog" }
   | { kind: "plugin"; plugin: string; page?: string }
   | { kind: "plugin-settings"; plugin: string; page: string }
+  | { kind: "menu-page"; plugin: string; page: string }
   | { kind: "approvals"; filter: "pending" | "all" | "requested" }
   | { kind: "approval"; id: string }
   | { kind: "activity" }
@@ -111,6 +111,8 @@ const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const STORE_KIND = /^[a-z][a-z0-9-]{1,39}\.[a-z][a-zA-Z0-9]{0,47}$/;
 const STORE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const PAGE = /^[a-z][a-z0-9-]{0,39}$/;
+// A menu page is a ui.json page or a page experience, whose id has no dash.
+const MENU_PAGE = /^[a-z][a-zA-Z0-9-]{0,47}$/;
 // A file's id (worker/kernel/media.ts FILE_ID).
 const MEDIA_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // An OAuth consent page's handle (worker/kernel/mcp-oauth.ts): base64url.
@@ -137,6 +139,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "profile" && parts.length === 2 && Object.hasOwn(PROFILE_NOTES, parts[1])) return { kind: "profile", note: parts[1] };
   if (parts[0] === "authorize" && parts.length === 2 && CONSENT_HANDLE.test(parts[1])) return { kind: "authorize", handle: parts[1] };
   if (parts[0] === "settings" && parts[1] === "plugin" && NAME.test(parts[2] ?? "") && PAGE.test(parts[3] ?? "") && parts.length === 4) return { kind: "plugin-settings", plugin: parts[2], page: parts[3] };
+  if (parts[0] === "page" && NAME.test(parts[1] ?? "") && MENU_PAGE.test(parts[2] ?? "") && parts.length === 3) return { kind: "menu-page", plugin: parts[1], page: parts[2] };
   if (parts[0] === "contacts" && parts.length === 1) return { kind: "contacts", tab: "people" };
   // A tab's own address first: no contact has one of these words as its id.
   const tab = parts[0] === "contacts" && parts.length === 2 ? contactsTab(parts[1]) : null;
@@ -182,6 +185,11 @@ function hashOf(route: Route): string {
       return "#/sign-in";
     case "plugin-settings":
       return settingsPageHref(route.plugin, route.page);
+    case "menu-page":
+      return menuPageHref(route.plugin, route.page);
+    // Activity is Home's second tab.
+    case "activity":
+      return "#/";
     // A plugin's pages are marked under Installed.
     case "plugin":
       return "#/plugins";
@@ -190,6 +198,7 @@ function hashOf(route: Route): string {
       return storeHref(route.thingKind);
     // One contact and every tab of Contacts are marked under their list.
     case "contacts":
+      return route.tab === "suppressed" ? "#/contacts/suppressed" : "#/contacts";
     case "contact":
       return "#/contacts";
     case "media":
@@ -230,7 +239,7 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, own: readonly 
     case "approval":
       return [{ label: "Approvals", href: "#/approvals" }, { label: "Approval" }];
     case "activity":
-      return [{ label: "Activity" }];
+      return [{ label: "Home", href: "#/" }, { label: "Activity" }];
     case "plugins":
     case "catalog":
       return inArea(hashOf(route), "Plugins");
@@ -248,7 +257,11 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, own: readonly 
     case "plugin-settings":
       return inArea(hashOf(route), "Settings");
     case "contacts":
-      return [{ label: "Contacts" }];
+      return route.tab === "suppressed" ? [{ label: "Contacts", href: "#/contacts" }, { label: "Suppressed" }] : [{ label: "Contacts" }];
+    case "menu-page": {
+      const s = menuSections(nav, layoutOf(nav)).find((x) => x.entries.some((e) => e.href === hashOf(route)));
+      return [...(s ? [{ label: one(s.label) }] : []), { label: heading() }];
+    }
     case "contact":
       return tail([{ label: "Contacts", href: "#/contacts" }, { label: heading() }]);
     case "media": {
@@ -756,6 +769,8 @@ export class Shell {
         return this.#plugins.render(me, "catalog");
       case "plugin":
         return this.#plugin(route.plugin, route.page, me);
+      case "menu-page":
+        return this.#menuPage(route.plugin, route.page, me);
       case "plugin-settings":
         return this.#pluginSettings(route.plugin, route.page, me);
       case "approvals":
@@ -826,6 +841,16 @@ export class Shell {
       return shown ?? h("section", {}, h("h1", {}, "Page not found"), h("p", {}, h("a", { href: "#/" }, "Back to Home")));
     } catch (err) {
       return h("section", {}, h("h1", {}, plugin), errorBox("Could not load this plugin.", [errorMessage(err)]));
+    }
+  }
+
+  // A page a plugin put in the menu: its components, or its own code.
+  async #menuPage(plugin: string, page: string, me: WorkspaceUser): Promise<VNode> {
+    try {
+      const shown = (await this.#experiences.page(me, plugin, page)) ?? (await (await this.pluginView(plugin)).renderMenuPage(page));
+      return shown ?? h("section", {}, h("h1", {}, "Page not found"), h("p", {}, h("a", { href: "#/" }, "Back to Home")));
+    } catch (err) {
+      return h("section", {}, h("h1", {}, plugin), errorBox("Could not load this page.", [errorMessage(err)]));
     }
   }
 

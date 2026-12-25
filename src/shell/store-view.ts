@@ -476,7 +476,7 @@ export class StoreView {
         got = null;
       }
       for (const t of batch) {
-        const c = got && !got.error ? (Object.hasOwn(got.cards, t.id) ? got.cards[t.id] : null) : null;
+        const c = got && !got.error ? (Object.hasOwn(got.cards, t.id) ? { ...got.cards[t.id], ...(got.kit ? { kit: got.kit } : {}) } : null) : null;
         out.set(t.id, c);
         if (!got || got.error || got.build !== (k.build ?? got.build)) continue;
         this.#cards.set(keyOf(t), c);

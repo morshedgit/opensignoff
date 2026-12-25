@@ -1,0 +1,18 @@
+{
+ "segments.segment": [
+  {
+   "name": "Newsletter readers",
+   "description": "Everyone who ticked the newsletter box.",
+   "tags": "newsletter"
+  },
+  {
+   "name": "Regulars",
+   "tags": "vip"
+  },
+  {
+   "name": "A very long name that somebody will certainly type one day because nobody ever told them that names should be short",
+   "description": "Long on purpose.",
+   "tags": "newsletter, vip"
+  }
+ ]
+}

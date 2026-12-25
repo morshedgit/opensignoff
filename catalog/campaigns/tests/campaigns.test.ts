@@ -62,7 +62,7 @@ describe("campaigns: the bundle", () => {
     // Issue #467: nothing to configure, so no pages; what the kinds show is
     // in the components list, shown only under the kinds' menu entries.
     assert.deepEqual(p.ui, []);
-    assert.deepEqual(p.components?.map((x) => x.id), ["stat-sent", "stat-clicked", "stat-waiting", "stat-drafts", "campaign-samples", "campaign-empty"]);
+    assert.deepEqual(p.components?.map((x) => x.id), ["stat-sent", "stat-clicked", "stat-waiting", "stat-drafts", "campaign-samples", "campaign-preview", "campaign-empty"]);
   });
 
   test("installed from the catalog, it follows the catalog", async () => {
@@ -120,6 +120,13 @@ describe("campaigns: its actions", () => {
   });
 
   test("askCampaign makes a ticket and nothing is sent until a yes", async () => {
+    // The approval shows the email alone; the campaign's own screen has the
+    // state and the Email and Plain text tabs, which need the design kit.
+    const preview = await t.act("campaignPreview", { id: ids.campaign }, t.owner);
+    assert.match(preview.html, /<style>[^<]*\.above\{/);
+    assert.match(preview.html, /As [^<]+ gets it/);
+    assert.doesNotMatch(preview.html, /kit-|#plain|<pre/);
+    assert.match((await t.act("campaignSamples", { id: ids.campaign }, t.owner)).html, /kit-tabs/);
     const r = await t.act("askCampaign", { id: ids.campaign }, t.owner);
     assert.match(r.message, /Asked for approval to email 2 people\./);
     assert.equal(typeof r.approvalId, "string");

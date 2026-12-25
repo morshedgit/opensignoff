@@ -674,7 +674,7 @@ function tokenizeCss(css: string, problems: Problems, where: (at: number) => str
   return toks;
 }
 
-type CssCtx = { problems: Problems; where: (at: number) => string };
+type CssCtx = { problems: Problems; where: (at: number) => string; kit?: boolean };
 
 const significant = (x: Tok | undefined) => x !== undefined && x.t !== "ws" && x.t !== "comment";
 // For each token, the nearest significant token after it and before it,
@@ -880,6 +880,25 @@ function checkDeclarations(toks: Tok[], ctx: CssCtx, host = false): void {
 
 // The grammar: style rules, and @media, @supports and @container holding
 // style rules. Style rule blocks hold declarations only: no nested rules.
+// Each selector of a kit's rule, between its top-level commas, starts with a
+// class named kit-something.
+function checkKitSelector(prelude: Tok[], ctx: CssCtx): void {
+  let depth = 0;
+  let part: Tok[] = [];
+  const done = () => {
+    const sig = part.filter(significant);
+    if (!(sig[0]?.t === "delim" && sig[0].v === "." && sig[1]?.t === "ident" && sig[1].v.startsWith("kit-"))) ctx.problems.add("kit.selector", "Each selector of a design kit starts with one of its own class names, .kit-<name>.", ctx.where((sig[0] ?? prelude[0]).at));
+    part = [];
+  };
+  for (const tk of prelude) {
+    if (tk.t === "(" || tk.t === "function" || tk.t === "[") depth++;
+    else if (tk.t === ")" || tk.t === "]") depth--;
+    if (depth === 0 && tk.t === ",") done();
+    else part.push(tk);
+  }
+  done();
+}
+
 function checkCssStructure(toks: Tok[], ctx: CssCtx) {
   const { problems, where } = ctx;
   let k = 0;
@@ -932,7 +951,10 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
         continue;
       }
       if (prelude.filter(significant).length === 0) problems.add("css.selector", "A rule needs a selector.", where(toks[start].at));
-      else checkSelector(trim(prelude), ctx);
+      else {
+        checkSelector(trim(prelude), ctx);
+        if (ctx.kit) checkKitSelector(prelude, ctx);
+      }
       const sig = prelude.filter(significant);
       const host = sig.some((tk, i) => i > 0 && sig[i - 1].t === ":" && (tk.t === "ident" || tk.t === "function") && tk.v.toLowerCase() === "host");
       k++;
@@ -1008,7 +1030,7 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
   ruleList(false, 0);
 }
 
-function checkCss(css: string, problems: Problems, where: (at: number) => string): void {
+function checkCss(css: string, problems: Problems, where: (at: number) => string, kit = false): void {
   const before = problems.list.length;
   for (const [needle, message] of [
     ["\\", "Backslash escapes are not allowed in a card's CSS."],
@@ -1022,7 +1044,7 @@ function checkCss(css: string, problems: Problems, where: (at: number) => string
   if (problems.list.length > before) return;
   const toks = tokenizeCss(css, problems, where);
   if (!toks) return;
-  checkCssStructure(toks, { problems, where });
+  checkCssStructure(toks, { problems, where, kit });
 }
 
 // The card the plugin returned, `{ html }` (its styles in <style> elements),
@@ -1058,4 +1080,23 @@ export function sanitizeCard(html: unknown): CardResult {
   }
   if (problems.list.length > 0) return { ok: false, problems: problems.list };
   return { ok: true, html: serialize(tree.children), nodes: toNodes(tree.children), css: ctx.styles.map((s) => s.text.trim()).filter(Boolean).join("\n") };
+}
+
+// A design kit's stylesheet (contract kit), held to a card's rules: it is
+// adopted beside each card's own CSS and put in each View's head. Each of its
+// selectors starts with one of the kit's own class names, so what a plugin
+// draws without them looks as that plugin wrote it.
+export const KIT_BYTES = 40 * 1024;
+export function sanitizeCss(css: unknown): { ok: true; css: string } | { ok: false; problems: CardProblem[] } {
+  const problems = new Problems();
+  if (typeof css !== "string") problems.add("kit.css", "A kit's stylesheet is text.", "kit.css");
+  else if (new TextEncoder().encode(css).length > KIT_BYTES) problems.add("kit.too-large", `A kit's stylesheet can be at most ${KIT_BYTES / 1024} KB.`, "kit.css");
+  else {
+    const src = css.replace(/\r\n?/g, "\n");
+    const where = locator(src);
+    if (CONTROL.test(src) || BIDI.test(src)) problems.add("card.text", "The stylesheet holds a control or bidi character.", "kit.css");
+    else checkCss(src, problems, where, true);
+    if (!problems.list.length) return { ok: true, css: src.trim() };
+  }
+  return { ok: false, problems: problems.list };
 }

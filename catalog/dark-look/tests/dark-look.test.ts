@@ -48,7 +48,7 @@ describe("dark-look: the look it gives the app", () => {
     assert.equal(a.theme.plugin, "dark-look");
     assert.equal(a.theme.mode, "dark");
     assert.equal(a.layout.plugin, "dark-look");
-    assert.deepEqual(a.layout.sections, [{ name: "Marketing", icon: "mega" }]);
+    assert.deepEqual(a.layout.sections, [{ name: "Marketing", icon: "mega" }, { name: "Website", icon: "layers" }]);
   });
 
   test("the stylesheet carries its accent and background colours in both modes", async () => {

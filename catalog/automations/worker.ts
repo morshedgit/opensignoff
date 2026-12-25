@@ -49,28 +49,11 @@ function onWords(state: string | null): string {
 }
 const laneFor = (state: string) => (state === "changes_requested" ? "draft" : "stopped");
 
-const EMPTY_CSS = `<style>
-body{margin:0;font-family:var(--os-font-body);color:var(--os-text);background:transparent}
-.box{padding:36px 24px;text-align:center;border:1px dashed var(--os-border);border-radius:var(--os-radius);background:var(--os-surface)}
-h2{margin:0 0 8px;font-family:var(--os-font-heading);font-size:18px}
-p{margin:0 auto;max-width:460px;font-size:13px;line-height:1.5;color:var(--os-muted)}
-</style>`;
-const emptyView = (title: string, body: string) => ({ html: `${EMPTY_CSS}<div class="box"><h2>${esc(title)}</h2><p>${esc(body)}</p></div>` });
+const emptyView = (title: string, body: string) => ({ html: `<div class="kit-page"><div class="kit-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>` });
 
-function cardHtml(kicker: string, headline: string, pre: string, lines: { label: string; value: string }[]): string {
-  const css = `<style>
-.m{background:var(--os-canvas);color:var(--os-text);border-radius:var(--os-radius-small);padding:16px 16px 18px;min-height:124px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px;overflow:hidden}
-.k{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--os-accent)}
-.h{margin:0;font-family:var(--os-font-heading);font-size:20px;line-height:1.15;font-weight:700;letter-spacing:-.02em;overflow-wrap:anywhere}
-.p{margin:0;font-size:12px;line-height:1.4;color:var(--os-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.d{margin:10px 2px 0;padding:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;line-height:1.45}
-.d dt{color:var(--os-muted)}
-.d dd{margin:0;color:var(--os-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-</style>`;
+function cardHtml(name: string, status: { tone: "" | "good" | "wait"; words: string }, lines: { label: string; value: string }[]): string {
   const kept = lines.filter((l) => l.value);
-  return css +
-    `<div class="m"><p class="k">${esc(kicker)}</p><p class="h">${esc(headline)}</p>${pre ? `<p class="p">${esc(pre)}</p>` : ""}</div>` +
-    (kept.length ? `<dl class="d">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl>` : "");
+  return `<div class="kit-card"><p class="kit-title small">${esc(name)}</p><p><span class="kit-status ${status.tone}">${esc(status.words)}</span></p><dl class="kit-facts">${kept.map((l) => `<dt>${esc(l.label)}</dt><dd>${esc(l.value)}</dd>`).join("")}</dl></div>`;
 }
 
 async function emailInfo(ctx: Ctx, id: string): Promise<{ label: string; target?: { kind: string; id: string } }> {
@@ -255,13 +238,12 @@ export default {
         const firstLabel = firstSend?.send?.template ? (await emailInfo(ctx, firstSend.send.template)).label : "";
         const hasBranch = steps.some((st) => Boolean(st.if));
         const sendCount = steps.filter((st) => Boolean(st.send)).length;
-        const summaryPath = [trig.short, firstLabel, hasBranch ? "branched" : ""].filter(Boolean).join(" → ");
         cards[id] = {
-          html: cardHtml("AUTOMATION", str(f.name) || "Automation", summaryPath || `${steps.length} steps`, [
-            { label: "Trigger", value: trig.headline },
-            { label: "Emails", value: `${sendCount} email${sendCount === 1 ? "" : "s"}${hasBranch ? " · branched" : ""}` },
-            { label: "State", value: onWords(s ? s.state : null) + (s && s.sent ? ` · ${s.sent} sent` : "") },
-            { label: "Engagement", value: engSummary(ctx, f.id) },
+          html: cardHtml(str(f.name) || "Automation", { tone: s?.state === "active" ? "good" : s?.state === "pending" ? "wait" : "", words: onWords(s ? s.state : null) }, [
+            { label: "Starts", value: trig.headline },
+            { label: "Sends", value: `${sendCount === 1 && firstLabel ? firstLabel : `${sendCount} email${sendCount === 1 ? "" : "s"}`}${hasBranch ? ", by path" : ""}` },
+            { label: "Sent", value: s && s.sent ? `${s.sent}` : "" },
+            { label: "Results", value: engSummary(ctx, f.id) },
           ]),
         };
       }
@@ -335,7 +317,7 @@ export default {
     async flowEmpty(_input: Record<string, never>, _ctx: Ctx) {
       return emptyView(
         "No automations yet",
-        "Create an automation with any trigger, any Email Template, and any wait or branch — approve once and it runs automatically.",
+        "An email that sends itself when something happens, like a new sign-up. You approve it once and turn it off any time.",
       );
     },
   },

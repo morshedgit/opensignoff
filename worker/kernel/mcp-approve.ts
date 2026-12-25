@@ -36,6 +36,7 @@ import { internalCardText, teamOf, templateProblem } from "../../contract/v0/int
 import { hiddenChars } from "../../src/shell/visible.ts";
 import { usedByLines, worksWithLines } from "./uses-lines.ts";
 import type { KernelEnv } from "./env.ts";
+import type { PluginReview } from "./plugin-review.ts";
 import { ToolError, type McpTool, type ToolContext } from "./mcp-shared.ts";
 
 export type ApproveState = { approvalId: string; digest: string; userId: string };
@@ -136,7 +137,20 @@ function installLines(p: Record<string, unknown>): string[] | null {
     ...(own.length ? [`Event values it makes itself (other plugins' automation emails may show them in a subject; every other value is treated as typed by whoever caused the event): ${own.join("; ")}. ${OWN_VALUES_TRUST}`] : []),
     ...(kept?.choice === "restore" ? ["It takes over the data kept from the earlier install."] : kept?.choice === "clean" ? ["The data kept from the earlier install is deleted."] : []),
     ...worksWithLines(p.worksWith),
+    ...reviewLines(p.review),
     "Its code is shown in the inbox.",
+  ];
+}
+
+// The review that came with it (plugin-review.ts), as the AI's own words.
+function reviewLines(review: unknown): string[] {
+  const r = review as Partial<PluginReview> | null | undefined;
+  if (!r || typeof r !== "object" || !Array.isArray(r.concerns)) return [];
+  return [
+    `The AI's review, which opensignoff has not checked: ${r.concerns.length === 0 ? "no concerns left" : `${r.concerns.length} left open`}. By ${String(r.reviewer)}.`,
+    ...(r.sawPictures === true ? [] : ["The reviewer did not see the screens, only the files."]),
+    ...r.concerns.map((c) => `- Left open: ${String(c?.concern)} Why it stays: ${String(c?.reason)}`),
+    `The review says: ${String(r.summary)}`,
   ];
 }
 
@@ -348,6 +362,8 @@ export async function approveTool(args: { approvalId: string }, ctx: ToolContext
   if (!mayDecide(ctx.user, a)) throw new ToolError("approval.forbidden", "Your role may not decide this approval. Ask a workspace user whose role can.");
   if (!ctx.mayApprove) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} An Owner has not turned on approving for this token.` };
   const shown = await toShell(ctx.env, a, ctx.user);
+  // A connection for daily work only (mcp-tokens.ts) decides no plugin's fate.
+  if (!ctx.mayBuild && ["plugin_install", "plugin_upgrade", "plugin_uninstall"].includes(String((shown.approval.payload as { kind?: unknown }).kind))) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} This connection is for daily work, so plugins are approved in the app.` };
   const summary = cardSummary(a, shown.approval.payload);
   if (summary === null) return { decided: false, inbox: inboxLink(ctx), note: `${LINK_NOTE} This card cannot be shown in full in your client.` };
   // As in the app: hidden characters in what is shown withhold Approve.

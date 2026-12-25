@@ -1,0 +1,16 @@
+{
+ "campaigns.campaign": [
+  {
+   "name": "Spring menu",
+   "notes": "Example",
+   "template": "@templates.template",
+   "segment": "@segments.segment"
+  },
+  {
+   "name": "A very long name that somebody will certainly type one day because nobody ever told them that names should be short",
+   "notes": "Example",
+   "template": "@templates.template",
+   "segment": "@segments.segment"
+  }
+ ]
+}

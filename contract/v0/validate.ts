@@ -177,6 +177,9 @@ export type Manifest = {
   // plugins add (contract/v0/theme.ts).
   theme?: ThemeDecl;
   layout?: LayoutDecl;
+  // The bundle is a design kit: kit.css, given to every plugin's cards,
+  // Views and frames (worker/kernel/appearance.ts).
+  kit?: true;
   // Issue #296: the plugin's own script on core screens.
   experiences?: ExperienceDecl[];
   // Issue #349: the other plugins it works with, and their kinds and events
@@ -201,12 +204,14 @@ export type BackupDecl = { placeLabel?: string; placeExample?: string };
 // is a tab on one file, contact or thing. Its code is experiences/<id>.js.
 // Issue #297 (added since 0.7): an editor is "Open with" on one file or
 // contact, a frame that may also write to it through the channel.
-export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor";
-export type ExperienceDecl = { id: string; title: string; description?: string; mount: ExperienceMount; kind?: string; actions?: string[] };
-export const EXPERIENCE_MOUNTS: readonly ExperienceMount[] = ["media.view", "contacts.view", "kind.view", "file.panel", "contact.panel", "thing.panel", "file.editor", "contact.editor"];
+export type ExperienceMount = "media.view" | "contacts.view" | "kind.view" | "file.panel" | "contact.panel" | "thing.panel" | "file.editor" | "contact.editor" | "page";
+export type ExperienceDecl = { id: string; title: string; description?: string; mount: ExperienceMount; kind?: string; menu?: MenuDecl; actions?: string[] };
+export const EXPERIENCE_MOUNTS: readonly ExperienceMount[] = ["media.view", "contacts.view", "kind.view", "file.panel", "contact.panel", "thing.panel", "file.editor", "contact.editor", "page"];
 // The scope each mount needs: without it the frame could read nothing of
 // the screen it sits on; an editor needs the write scope of what it edits.
-export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string> = {
+// A page stands on no screen of the app, so it needs none by itself.
+export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string | null> = {
+  page: null,
   "media.view": "media.read",
   "file.panel": "media.read",
   "contacts.view": "crm.contacts.read",
@@ -216,6 +221,8 @@ export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string> = {
   "file.editor": "media.write",
   "contact.editor": "crm.contacts.write",
 };
+// A design kit's stylesheet (manifest kit).
+export const KIT_FILE = "kit.css";
 export const experienceFile = (id: string): string => `experiences/${id}.js`;
 // Issue #324: titles an experience may not take, in any case: the names of
 // the app's own detail tab and list view mode.
@@ -319,7 +326,14 @@ export type RelatedDecl = { title: string; source: string; columns: { field: str
 // Why a menu section label cannot be used, or null. A label may hold no
 // character a reader cannot see (contract/v0/hidden.ts, the same set the
 // app shows as markers): one holding such a character could pass for another.
-export const KERNEL_SECTIONS: readonly string[] = ["home", "contacts", "media", "approvals", "activity", "plugins", "settings"];
+// Contacts and Media are the app's too, and open: what a plugin puts there is
+// listed after the app's own entry and names its plugin on its page.
+export const KERNEL_SECTIONS: readonly string[] = ["home", "approvals", "activity", "plugins", "settings"];
+// The app's own entries there: a plugin's may not pass for one of them.
+const OWN_ENTRIES: readonly string[] = ["contacts", "all contacts", "suppressed", "suppressed contacts", "do not contact", "do-not-contact", "media", "all files"];
+export function menuEntryProblem(section: string, label: string): string | null {
+  return ["contacts", "media"].includes(section.toLowerCase()) && OWN_ENTRIES.includes(reservedTitleKey(label)) ? `"${label}" is the name of one of the app's own entries under ${section}; give it a name that says what it shows` : null;
+}
 export function menuLabelProblem(label: string): string | null {
   if (hasHidden(label)) return "the section label has a hidden or control character";
   if (label.trim() !== label) return "the section label has spaces at its start or end";
@@ -412,7 +426,7 @@ export function fileFieldProblem(field: FileFieldDecl, value: unknown): string |
 
 type Ui = {
   contractVersion: string;
-  pages: { id: string; settings?: boolean; components: Record<string, unknown>[] }[];
+  pages: { id: string; title: string; settings?: boolean; menu?: MenuDecl; components: Record<string, unknown>[] }[];
   // Added since 0.7 (issue #467): shown only where a kind or an approval
   // names them, never as a page.
   components?: Record<string, unknown>[];
@@ -556,8 +570,8 @@ export function validateBundle(files: Bundle): BundleReport {
       if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
     } else if (file.startsWith("experiences/")) {
       if (!EXPERIENCE_FILE.test(file)) add("experience.file", file, "", "experience files are named experiences/<id>.js, after the id of one of the manifest's experiences");
-    } else if (!["manifest.json", "ui.json", "worker.ts", ...ICON_FILES].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql, an optional icon.svg or icon.png, and experiences/<id>.js for each of the manifest's experiences");
+    } else if (!["manifest.json", "ui.json", "worker.ts", KIT_FILE, ...ICON_FILES].includes(file)) {
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql, an optional icon.svg or icon.png, kit.css for a design kit, and experiences/<id>.js for each of the manifest's experiences");
     }
   }
   if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
@@ -583,13 +597,13 @@ export function validateBundle(files: Bundle): BundleReport {
   if (ui !== undefined) {
     const schemaErrors = validateSchema(uiSchema as JsonSchema, ui);
     for (const e of schemaErrors) {
-      // Issue #287: a page manages the plugin itself; user data is a kind.
-      if (e.keyword === "additionalProperties" && /^\/pages\/\d+\/menu$/.test(e.path)) add("ui.page-menu", "ui.json", e.path, PAGE_MENU_MESSAGE);
-      else add(`schema.${e.keyword}`, "ui.json", e.path, e.message);
+      add(`schema.${e.keyword}`, "ui.json", e.path, e.message);
     }
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui as Ui, manifest as Manifest, add);
   }
 
+  // A design kit is kit.css and the manifest's kit: true, both or neither.
+  if (manifestOk && ((manifest as Manifest).kit === true) !== (typeof files[KIT_FILE] === "string")) add("manifest.kit", "manifest.json", "/kit", `a design kit is kit: true in manifest.json and a ${KIT_FILE} file, both or neither`);
   checkMigrations(files, add);
   checkExperienceFiles(files, manifestOk ? (manifest as Manifest) : undefined, add);
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
@@ -656,11 +670,9 @@ function fixedStyleWarnings(files: Bundle, ui: unknown): BundleWarning[] {
   return [{ code: "view.fixed-styles", file: "worker.ts", message: `${parts}; this screen may not follow your theme. Use the --os-* variables (email HTML may need fixed values, and is counted too).` }];
 }
 
-// Issues #287 and #295: a page manages the plugin itself; user data appears
-// only inside the app's own screens, through the mounts the contract
-// declares (a kind's screens, fields and actions in Media and Contacts). A
-// ui.json page with a menu is refused (ui.page-menu) with this message.
-export const PAGE_MENU_MESSAGE = "Pages manage the plugin itself and appear on its own screen. User data appears only in the app's own screens: put it in a kind, or in file or contact fields.";
+// What a page is for: without a menu it manages the plugin itself, on the
+// plugin's own screen; with one it is a whole page of the app's menu, for
+// content that is not a stored list.
 
 // How much reading the page check may do for one bundle, in characters
 // scanned. Every pass over worker.ts is linear; this bounds what nesting
@@ -690,7 +702,8 @@ function pageDataWarnings(files: Bundle, ui: unknown): BundleWarning[] {
     return [];
   }
   const source = files["worker.ts"];
-  const pages = obj(ui) && Array.isArray(ui.pages) ? ui.pages.filter(obj) : [];
+  // A page in the menu shows content; the rule is about the others.
+  const pages = obj(ui) && Array.isArray(ui.pages) ? ui.pages.filter(obj).filter((p) => p.menu === undefined) : [];
   if (!obj(m) || typeof m.name !== "string" || typeof source !== "string" || !pages.length) return [];
   const kinds = obj(m.store) && Array.isArray(m.store.kinds) ? m.store.kinds.filter(obj) : [];
   if (!kinds.length) return [];
@@ -1277,7 +1290,14 @@ function checkManifest(m: Manifest, add: Add): void {
     // Issue #324: the app's own tab and view mode are "Details" and
     // "Standard"; a plugin's tab or mode may not pass for either.
     if (typeof e.title === "string" && RESERVED_EXPERIENCE_TITLES.includes(reservedTitleKey(e.title))) add("manifest.experience", F, `${at}/title`, `"${reservedTitleKey(e.title)}" is the app's own tab or view mode; give the experience a title that says what it shows`);
-    needScope(EXPERIENCE_MOUNT_SCOPE[e.mount], `${at}/mount`, `an experience on ${e.mount}`);
+    const scope = EXPERIENCE_MOUNT_SCOPE[e.mount];
+    if (scope) needScope(scope, `${at}/mount`, `an experience on ${e.mount}`);
+    // A page of its own says where it goes in the menu; the others sit on a screen that is there.
+    if ((e.mount === "page") !== (e.menu !== undefined)) add("manifest.experience", F, at, "menu belongs to a page experience, and a page experience needs it");
+    const label = e.menu ? menuLabelProblem(e.menu.section) : null;
+    if (label) add("manifest.menu", F, `${at}/menu/section`, label);
+    const entry = e.menu ? menuEntryProblem(e.menu.section, e.title) : null;
+    if (entry) add("manifest.menu", F, `${at}/title`, entry);
     (e.actions ?? []).forEach((name, j) => {
       if (!actions.has(name)) add("manifest.experience", F, `${at}/actions/${j}`, `no action named "${name}"`);
     });
@@ -1308,6 +1328,8 @@ function checkStore(m: Manifest, add: Add): void {
     if (k.menu) {
       const problem = menuLabelProblem(k.menu.section);
       if (problem) add("manifest.menu", "manifest.json", `/store/kinds/${i}/menu/section`, problem);
+      const entry = menuEntryProblem(k.menu.section, k.plural);
+      if (entry) add("manifest.menu", "manifest.json", `/store/kinds/${i}/plural`, entry);
     }
     // A list names the kind's own fields and the plugin's own actions.
     const l = k.list;
@@ -1895,6 +1917,18 @@ function checkUi(ui: Ui, m: Manifest, add: Add): void {
     else if (a.kind !== kind) add("ui.action-kind", F, path, `"${name}" is a ${a.kind}; this needs a ${kind} action`);
     return a;
   };
+
+  // A page in the menu: a usable area, not also a settings page, and an id no
+  // page experience of the plugin has, as both open at #/page/<plugin>/<id>.
+  ui.pages.forEach((p, i) => {
+    if (!p.menu) return;
+    const problem = menuLabelProblem(p.menu.section);
+    if (problem) add("ui.page-menu", F, `/pages/${i}/menu/section`, problem);
+    const entry = menuEntryProblem(p.menu.section, p.title);
+    if (entry) add("ui.page-menu", F, `/pages/${i}/title`, entry);
+    if (p.settings) add("ui.page-menu", F, `/pages/${i}/settings`, "a page is in the menu or in Settings, not both");
+    if (m.experiences?.some((e) => e.mount === "page" && e.id === p.id)) add("ui.duplicate-id", F, `/pages/${i}/id`, `id "${p.id}" is also a page experience of this plugin`);
+  });
 
   // Home cards.
   let homeCards = 0;

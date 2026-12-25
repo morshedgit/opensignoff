@@ -537,6 +537,7 @@ describe("roles: every route declares who may call it", () => {
       "POST /kept-data/:name/delete",
       "POST /mcp/tokens",
       "POST /mcp/tokens/:id/approve-switch",
+      "POST /mcp/tokens/:id/build-switch",
       "POST /mcp/tokens/:id/revoke",
       "POST /plugins/:name/credentials/:credential",
       "POST /plugins/:name/inbound/keys",

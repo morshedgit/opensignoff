@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "forms",
   "displayName": "Forms",
-  "version": "1.7.0",
-  "description": "Forms for your website. Each form shows as visitors will see it, in light, dark and on a phone, with where it stands and the snippet to add it to any page of your site. It goes live once an Owner approves it.",
+  "version": "1.8.0",
+  "description": "Sign-up forms for your website that add people to your contacts. You see each one as visitors will, put it live with an approval, then paste it on any page of your site.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -26,8 +26,8 @@
         "plural": "Forms",
         "description": "A form for the website: its address, how it looks and what it asks, consent wording and tags for new contacts. It goes live at /forms/<address> when an Owner approves it.",
         "menu": {
-          "section": "Marketing",
-          "order": 55
+          "section": "Website",
+          "order": 20
         },
         "list": {
           "view": "cards",
@@ -225,6 +225,12 @@
         "additionalProperties": false,
         "properties": {}
       }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }

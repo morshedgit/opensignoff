@@ -189,7 +189,7 @@ No password, setup token or MCP token is ever typed into a command line, so none
 
    The person opens `$B/#/invite`, pastes the code, chooses a password and is signed in.
 
-8. Create an MCP token for the user Claude should act as (yourself, the Owner, here). Open **MCP tokens**, choose the user under **Acts as**, enter a label such as `Claude` and click **Create token**. The token is shown once: copy it to your password manager, then click **Done, hide the token**. The page also shows the server URL, `$B/mcp`. To stop access later, click **Revoke** on the token's row, then **Revoke now**.
+8. Create an MCP token for the user Claude should act as (yourself, the Owner, here). Open **AI apps**, then **Connect an app**, choose the user under **Acts as**, enter a name such as `Claude` and click **Create the token**. The token is shown once: copy it to your password manager, then click **Done, hide the token**. The page also shows the server URL, `$B/mcp`. To stop access later, open **Change or disconnect** on the app, then **Disconnect**, then **Disconnect now**.
 
 9. Connect Claude (docs/mcp.md section 6).
 
@@ -234,7 +234,7 @@ curl -s -o /dev/null -w "%{http_code}\n" $B/test/plugins                    # 40
 5. Subrequests: call `spam` with `{"o":{"count":600}}`. Expected: an error rather than `{done:600}`. Try `{"o":{"count":100}}` first: it must complete.
 6. `quick` still works afterwards.
 
-Afterwards, uninstall the probe with its data deleted (Plugins, open the plugin, "About this plugin", "Uninstall...", tick "Delete its data", then approve the sign-off in the inbox; docs/loader.md, "Uninstall path", issue #166). It has only the read-only `crm.contacts.read` scope and no network, so until then it is harmless; note in the deploy log that `limits-probe` was a throwaway.
+Afterwards, uninstall the probe with its data deleted (Plugins, open the plugin, "Permissions, log and uninstall", "Uninstall...", tick "Delete its data", then approve the sign-off in the inbox; docs/loader.md, "Uninstall path", issue #166). It has only the read-only `crm.contacts.read` scope and no network, so until then it is harmless; note in the deploy log that `limits-probe` was a throwaway.
 
 **Workflow timeout shape (issue #10).** The spike's `approval-workflow` is deployed with the kernel. On another instance every Workflow command below uses `<instance>-approval-workflow` instead. Its `isWaitTimeout` (and the kernel's, `worker/kernel/time.ts`) accepts the local shape; a deployed shape it does not match shows as `errored`, not a false pass.
 

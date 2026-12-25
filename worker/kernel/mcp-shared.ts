@@ -37,12 +37,14 @@ export const UNTRUSTED_NOTE =
 // mayApprove: the token's approve switch, set by an Owner (mcp-tokens.ts).
 // tokenId: the mcp_tokens row the request came through, a token or an OAuth
 // grant (mcp-tokens.ts), which the write limit counts against (mcp-limit.ts).
-export type ToolContext = { env: KernelEnv; user: User; origin: string; mayApprove: boolean; tokenId: string };
+export type ToolContext = { env: KernelEnv; user: User; origin: string; mayApprove: boolean; mayBuild: boolean; tokenId: string };
 
 export type McpTool = {
   name: string;
   description: string;
   access: readonly Role[];
+  // Builds or changes plugins: not offered to a connection for daily work.
+  build?: true;
   effect: "read" | "preview" | "ticket" | "unpublish" | "plugin_action" | "write" | "decide";
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties: false };
   handler: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;

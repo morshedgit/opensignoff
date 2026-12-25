@@ -3,7 +3,7 @@
 Your website's own forms keep doing what they do (a thank-you, a download, a longer process) and also send opensignoff what it needs. Each hook is one place your site sends to, such as a contact form or a download request, called at `/_os/h/site-hooks/<address>` on your public host (for example `https://go.example.com/_os/h/site-hooks/contact-form`). On each call a live hook saves the person as a contact with the hook's tags, records their consent to marketing email only when they typed their email address and ticked the box, keeps the rest of what they sent on the contact's timeline, and emits `site-hooks.received`. A call never changes a contact's stored email or name, and a phone that already belongs to another contact is not added. A call from your site's own Worker through the `Hooks` binding (no key) or from a server with a key gets a receipt (`receiptId`, `contactId`, and `consent`: `recorded`, `not-given` or `not-recorded`), and `GET /_os/h/site-hooks/receipts/<id>` with the key gives its status. A call from a visitor's browser without a key gets only `{ "ok": true }` or an error code, the same whether or not the person was already known. An AI client sets hooks up; each hook's screen says in plain words what it does, with its last 7 days, and folds the technical details.
 
 ## Where it shows (1.8)
-Hooks are under Marketing, Site hooks: the calls of the last week show above the list (also on Home), each hook opens on its address and how to call it, and an empty list shows how to start. The plugin's own screen (Plugins, Installed, Site hooks) has no pages: there is nothing to set up there.
+Hooks are under Website, Connected forms: the calls of the last week show above the list (also on Home), each hook opens on its address and how to call it, and an empty list shows how to start. The plugin's own screen (Plugins, Installed, Site hooks) has no pages: there is nothing to set up there.
 
 ## The full address and a site Worker's binding (1.4)
 Each hook's screen shows its full address on your public host and an example call from there. A site that runs its own Worker in the same Cloudflare account can call a hook through a service binding to opensignoff's `Hooks` entrypoint instead, without a key; the screen shows that snippet too. Needs opensignoff v0.22 or later (`ctx.publicUrl`).
@@ -11,7 +11,7 @@ Each hook's screen shows its full address on your public host and an example cal
 ## Who can call a hook (1.2, 1.5)
 Three kinds of caller:
 - **Your site's own Worker.** A site Worker in the same Cloudflare account calls through a service binding to opensignoff's `Hooks` entrypoint, with no key: only a Worker in the account can declare the binding. It gets the same answer as a call with a key, receipt included.
-- **Another server, with a key.** A separate backend, a booking tool or a payment tool sends a key an Owner made under Plugins, Site hooks, Calls from outside.
+- **Another server, with a key.** A separate backend, a booking tool or a payment tool sends a key an Owner made under Plugins, Connected forms, Calls from outside.
 - **Visitors' browsers, without a key.** Only for a hook that says so, and only from the websites an Owner listed. The answer is `{ ok }` or an error code, never a receipt. Each call must also pass opensignoff's bot check (below).
 
 Every other check applies to all three: the hook's own checks, consent only when the box was ticked, the limits, the size, the log, and no email to a stored address for a call that gave a phone only. The plugin needs no extra permission for the first kind: the kernel decides which path a call took.
@@ -68,9 +68,9 @@ A call without the hook's key (from a browser) never changes a contact that is a
 - **In any other plugin.** A plugin that listens for `site-hooks.received` gets the contact, the trigger name (`trigger`), the hook's name (`hook`), `emailTyped`, and in `data` the values the hook passes on. `emailTyped` is false when the person gave only a phone number, and the kernel then sends no email because of the event.
 
 ## Permissions
-- `store.write`: keeps the hooks themselves (a `hook` kind under Marketing): address, field mapping, consent wording, tags and the trigger name.
+- `store.write`: keeps the hooks themselves (a `hook` kind under Website): address, field mapping, consent wording, tags and the trigger name.
 - `gate.share`: asks for approval of a hook that gives a file, and once it is approved, gives each visitor a download link to the approved version of that file, which works as long as the approval says (15 minutes unless the hook sets more, up to 30 days), and passes it on with the event.
-- `inbound.receive`: answers your website's calls at `/_os/h/site-hooks/...`, and calls from your site's own Worker through the `Hooks` binding. An Owner makes the keys, and turns on calls without a key for the websites they list, under Plugins, Site hooks, Calls from outside.
+- `inbound.receive`: answers your website's calls at `/_os/h/site-hooks/...`, and calls from your site's own Worker through the `Hooks` binding. An Owner makes the keys, and turns on calls without a key for the websites they list, under Plugins, Connected forms, Calls from outside.
 - `crm.consent.write`: records the consent a person gave by ticking the box, with the hook's exact wording and its name as the source. It works only while answering a call, and it includes finding, saving and updating contacts with their tags.
 - `crm.timeline.write`: keeps what the person sent, besides their email, name, phone and consent box, on their timeline.
 - `events.emit`: emits `site-hooks.received` with the contact, the hook's name, its trigger name, `emailTyped` and the values the hook passes on, for plugins that listen for it.

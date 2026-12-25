@@ -1,0 +1,18 @@
+{
+ "site-hooks.hook": [
+  {
+   "name": "Booking form",
+   "purpose": "The form on the bookings page.",
+   "status": "Live",
+   "slug": "booking",
+   "consentText": "Email me about events.",
+   "tags": "booked",
+   "answerMessage": "Thanks, we will confirm by email."
+  },
+  {
+   "name": "A very long name that somebody will certainly type one day because nobody ever told them that names should be short",
+   "status": "Off",
+   "slug": "long-one"
+  }
+ ]
+}

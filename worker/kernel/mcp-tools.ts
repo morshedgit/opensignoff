@@ -11,15 +11,18 @@ import manifestSchema from "../../contract/v0/manifest.schema.json" with { type:
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput, InboundRequest, JsonValue } from "../../contract/v0/types.ts";
 import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUND_PATH, INBOUND_TIMEOUT_MS, inboundTarget, jsonWithin, originProblem, parseQuery, REFUSALS as INBOUND_REFUSALS, takeBotFields } from "./inbound.ts";
+import { kitCss, kitErrors, readAppearance } from "./appearance.ts";
+import { reviewProblem, reviewSchema, type PluginReview } from "./plugin-review.ts";
+import { bundleHash } from "./supervisor.ts";
 import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
 import { MAX_ICON_PNG_BYTES, MAX_ICON_SVG_BYTES, MIN_ICON_PNG_SIDE } from "../../contract/v0/icon.ts";
-import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, PAGE_MENU_MESSAGE, pageComponents, RESERVED_NAMES, SCOPES, SENSITIVE_INPUT_MESSAGE, usesCovering, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
+import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, pageComponents, RESERVED_NAMES, SCOPES, SENSITIVE_INPUT_MESSAGE, usesCovering, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
 import { CHANNEL_LIMIT } from "./experience.ts";
 import { approvalQueue, CORE_REQUESTER, mayRead, ranBy, readableApprovals, requestedBy, type Approval } from "./approvals.ts";
 import { ApprovalInputError, checkApprovalRequest } from "./assets.ts";
 import { ConsentRefused, consentFor, MCP_AGREED_ROLES, recordThroughMcp, standingStop, type Channel, type ConsentBasis, type McpStatement, type RecordedBy, type StandingStop } from "./consent.ts";
 import { saveContactByUser, type SavedContact } from "./contact-save.ts";
-import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE } from "./contract-text.ts";
+import { CONTRACT_TYPES_TS, EXAMPLE_BUNDLE, PLAYBOOK_TEXT } from "./contract-text.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, wrapFieldView } from "./contact-fields.ts";
 import { plugins, publicOrigin, publicUrl } from "./env.ts";
@@ -119,6 +122,14 @@ const OWNER_ONLY_REPORT_FIELDS = ["addedCredentials", "changedCredentials", "add
 function reportFor<T extends object>(report: T, role: ToolContext["user"]["role"]): Partial<T> {
   if (role === "owner") return report;
   return Object.fromEntries(Object.entries(report).filter(([k]) => !OWNER_ONLY_REPORT_FIELDS.includes(k))) as Partial<T>;
+}
+
+// The review a bundle needs before a person is asked to approve it.
+async function reviewed(a: Record<string, unknown>): Promise<PluginReview> {
+  const review = a.review as PluginReview | undefined;
+  const why = reviewProblem(review, await bundleHash(a.bundle as Bundle));
+  if (why) throw new ToolError("review.required", why);
+  return review!;
 }
 
 function requestOutcome(r: RequestResult, ctx: ToolContext, extra: Record<string, unknown> = {}) {
@@ -303,7 +314,7 @@ function crmCall<T>(fn: () => Promise<T>): Promise<T> {
 const AUTHORING_RULES = [
   "A plugin is a bundle of files: manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql (numbered from 0001, no gaps), an optional icon.svg or icon.png (designSystem.icon), and experiences/<id>.js for each manifest experience (added since 0.7, issue #296). No other files. At most 1 MiB in total.",
   `manifest.json and ui.json both carry "contractVersion": "${CONTRACT_VERSION}". The manifest is checked against manifestSchema and the UI against uiSchema below.`,
-  `What a page is for (changed since 0.7, issues #287 and #295): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. User data appears only inside the app's own screens, through the mounts the contract declares: what the plugin keeps for the user (templates, campaigns, segments, pages) is a store kind, shown as the kind's list, board or cards, its detail screen, Home cards and Approvals; what it adds to files and contacts goes in Media and Contacts as fields (media.fields, contactFields) and actions (media.actions, contacts.actions). A plugin cannot add a menu page for user data. Pages are tabs on the plugin's own screen; a page with settings: true is also an entry of the menu's Settings area, named for the plugin, for Owners and Marketers. A page with menu is refused (ui.page-menu: "${PAGE_MENU_MESSAGE}"). Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>" or held in a module-level const of one (const KIND = "<plugin>.<kind>", with no other const, let or var of that name in the file); a kind held in any other variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A component a kind or its approval names (its detail.view, list.empty or samples View, a StatCard in its stats) and a Home StatCard are not counted. Added since 0.7 (issue #467): put those in ui.json's top-level components list (StatCards and Views only), not on a page: the list is shown only where a kind or an approval names it, never as a page, so the plugin's own screen does not show the user's things. Each listed component must be named by a kind or an approval (ui.component-unnamed), ids are unique across the pages and the list, and a listed StatCard with home: true is also a Home card. A plugin with nothing to configure ships "pages": [].`,
+  `What a page is for (changed since 0.7, issues #287 and #295): a ui.json page manages the plugin itself: its settings, connections, allowed hosts, import and sync status, logs and one-time setup. User data appears only inside the app's own screens, through the mounts the contract declares: what the plugin keeps for the user (templates, campaigns, segments, pages) is a store kind, shown as the kind's list, board or cards, its detail screen, Home cards and Approvals; what it adds to files and contacts goes in Media and Contacts as fields (media.fields, contactFields) and actions (media.actions, contacts.actions). Content that is not a stored list (posts read from a feed, a calendar, an import) is a page with menu: { section, order? }: a whole page in the app's menu, never shown on the plugin's own screen; a page whose view needs its own code is an experience with mount page and the same menu. The other pages are tabs on the plugin's own screen; a page with settings: true is also an entry of the menu's Settings area, named for the plugin, for Owners and Marketers. Two warnings, never refusals: a page Form whose action saves or deletes one of the plugin's kinds (ui.page-form-kind: edit it in the kind's detail screen; use a detail action with input), and a page component whose source reads one of them (ui.page-reads-kind). The check reads worker.ts as text: it sees STORE calls in the action's handler and in the functions it calls by name in the same file, a read only with the kind written as "<plugin>.<kind>" or held in a module-level const of one (const KIND = "<plugin>.<kind>", with no other const, let or var of that name in the file); a kind held in any other variable, or a function reached any other way (passed as a value, a method of another object), is not seen. A component a kind or its approval names (its detail.view, list.empty or samples View, a StatCard in its stats) and a Home StatCard are not counted. Added since 0.7 (issue #467): put those in ui.json's top-level components list (StatCards and Views only), not on a page: the list is shown only where a kind or an approval names it, never as a page, so the plugin's own screen does not show the user's things. Each listed component must be named by a kind or an approval (ui.component-unnamed), ids are unique across the pages and the list, and a listed StatCard with home: true is also a Home card. A plugin with nothing to configure ships "pages": [].`,
   "No npm packages: no package.json, lockfile or node_modules. worker.ts may only `import type` from \"@opensignoff/contract/v0\" (typesTs below). No other imports, no import(), no require(), no fetch(): plugins have no network.",
   "worker.ts default-exports a plain object: { actions: { [name]: (input, ctx) => result }, events?: { [type]: (event, ctx) }, crons?: { [name]: (ctx) }, approvalDecided?: (status, ctx) }. Its keys must match the manifest's actions, events.subscribes and crons exactly. The kernel wraps it; do not import cloudflare:workers.",
   "ctx.env holds only the stubs the manifest's scopes grant (CRM, EVENTS, WORKFLOWS, APPROVALS, GATE, HTTP, STORE, ACTIVITY, MEDIA). ctx.sql is the plugin's own SQLite database. ctx.origin says who called (ui, mcp, workflow, cron, event, approval, inbound).",
@@ -342,9 +353,9 @@ const AUTHORING_RULES = [
   "Added since 0.7 (issue #301), display slots: the app owns the frame, the plugin may draw the content. A kind's list may set card: \"<a query action whose inputSchema has an ids property>\" to draw its cards (cards and board views): the app calls it with { ids } (up to 50, one call per page of the list), read-only, and it returns { cards: { \"<id>\": { html } } }. The kernel checks each card and shows the app's own text card in place of one that fails or is over 20 KB: only text, lists, tables, details and <img src=\"/api/files/<file id>\"> (no script, event handlers, style attributes, forms or frames); links only https:// or #/store/...; CSS only in <style> elements, with :host for the card's own box, no @import, no position fixed or sticky, url() only to /api/files/<file id>, and the theme's colours read as var(--os-<name>) (never set). The card goes in a shadow root, so its styles stay in it; clicking it opens the thing, and the row actions stay the app's buttons under it. list.empty: \"<View id>\" is shown in a sealed frame in place of the list when the kind has no things. Fields stay the source of truth: saving, checks, approvals and AI tools use the fields, never what a card or a view draws.",
   "Anything slower than about a second is started, not waited for: the action calls ctx.env.ACTIVITY.start({ title, total?, item? }) (scope activity.report; item is the id of a thing of one of the plugin's own kinds when it runs from a row; at most 50 running and 1,000 started a day per plugin), starts the work (a workflow, or the next calls), and returns { started: <handle> } at once. The calls that do the work report with that handle: ACTIVITY.progress(handle, { done, total?, message? }) and ACTIVITY.finish(handle, { ok, message? }), where a failure's message says why in plain words. The app shows the status on the item's row and on the Activity screen and tells the person who started it when it ends; list_activity reads it. Never build your own status screen, progress table or polling page. Work that reports nothing for a day is marked failed.",
   "Added to 0.7 (issue #260): ui.json has two more components, Summary ({ type, id, title?, source: a query returning one object, items: [{ field, label, format? }], 1 to 5 items }) and Section ({ type, id, title, summary?: the text on its closed line, open?: boolean, components: [any component but Section] }), a panel that folds and starts closed. A Form may group its fields: groups: [{ title, fields: [field names], open?: boolean }]; fields in no group come first, then each group as a panel that folds (closed unless open; one holding a required field is shown open). A store kind may declare detail: { summary?: [up to 5 field names], groups?: [{ title, fields, open? }] }: its screen shows the summary fields first, each group as a panel that folds (closed unless open; one holding a required field is shown open), and the fields named nowhere last, under More. A form field in a group that the action's inputSchema requires must be marked required: true. A change to detail alone needs no consent, except adding or changing detail.view.",
-  "A store kind may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. A ui.json page never does (ui.page-menu). A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
+  "A store kind may name a top-level menu section: menu: { section, order? }. The same label from several plugins is one section; entries sort by order, then by name. Without menu it stays under its plugin. Contacts and Media take entries too. A label is plain text up to 40 characters; labels that differ only in case are one section. A kind may also declare list: { columns: [its field names], status?: a field name, actions?: [this plugin's action names] }: the app's list shows those columns, a tab for each status value, and a button per action on every row that calls the action with { id } (the thing's id) as the person who pressed it, so give such an action's inputSchema an id property. A send or publish it asks for still waits for sign-off; the row shows what the action returns.",
   `Menu areas: pick a menu section from the suggested areas before inventing one: ${MENU_AREAS.map((a) => a.name).join(", ")}. Each has an icon, and every area folds in the menu. A new name becomes an area of its own with a generic icon. A kind's list may set view: "table" (the default), "board" (one lane per value of its status field, so it needs list.status) or "cards".`,
-  "Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as the id of an image in the workspace's files) and layout (sections: [{ name, icon? }] in menu order, home: [\"<plugin>.<StatCard id>\"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Light mode must be a light background with darker text, dark mode the reverse. Fonts that draw symbols or blanks (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused; Google Fonts load at weight 400 and make every visitor contact Google. A logo must be an image file already in the workspace. No menu area or section may be named Home, Contacts, Media, Approvals, Activity, Plugins or Settings. Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.",
+  "Added since 0.7 (issue #259): a manifest may declare theme (design values only: colors.light and colors.dark, each with background, surface, text, muted, accent, danger, success and border as #rgb or #rrggbb; fonts.body, heading, mono as font stacks and fonts.google as Google Fonts family names; type sizes xs to xxl, space xs to xl and radius as px or rem; shadows sm, md, lg; logo as the id of an image in the workspace's files) and layout (sections: [{ name, icon? }] in menu order, home: [\"<plugin>.<StatCard id>\"] in order, lists: [{ kind, view }]). No selectors, no free CSS and no url(). Text colours (text, muted, accent, danger, success) need WCAG AA contrast, 4.5:1, on the background and on the surface in both modes, or the bundle is refused (manifest.theme-contrast). Light mode must be a light background with darker text, dark mode the reverse. Fonts that draw symbols or blanks (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused; Google Fonts load at weight 400 and make every visitor contact Google. A logo must be an image file already in the workspace. No menu area or section may be named Home, Approvals, Activity, Plugins or Settings. Contacts and Media are the app's and take a plugin's entries, but no entry there may have the name of one of the app's own (such as Suppressed or All files). Installing a theme or layout is an Owner sign-off and makes it the active one; the Owner switches in Settings, Appearance.",
   "Files (added in 0.7): the workspace's files live in the kernel, by id. media.read gives MEDIA.list({ text?, type?, after?, limit? }) and MEDIA.get(id) (details, never bytes); media.import gives MEDIA.import({ url, name? }), which copies a file from one of http.allowedHosts (needed with it) and returns its id. media.fields (added since 0.7, issue #295) gives MEDIA.getFileFields(fileId) and MEDIA.setFileFields(fileId, values) for the details the manifest declares in media.fields; manifest media.actions and contacts.actions put the plugin's actions on a file (called with { fileId, ...input }) or a contact ({ contactId, ...input }) in the app's own screens. A ui.json Form field with input \"file\" lets a person upload one and passes its id to the action as a string. A page or an email uses a file by linking its publicPath on the public origin (/_os/m/<id>/v<n>/<name>, naming the version); that makes it appear on the card, and public once approved. A raster image shows in place; SVG, PDF and text are downloads. See beforeYouBuild.media.",
   "Added since 0.7 (issue #289): a store kind may declare stats: [up to 4 ids of this plugin's StatCard components] (shown above its list, each running its source query). Its detail may declare related: [{ title, source: a query action whose inputSchema has an id property, columns: [{ field, label, format? }], empty?: the text when there are no rows }] (up to 4; the app calls source with { id }, the thing's id, as the signed-in person and shows its { rows } as a paged table under the groups; a row whose contactId names a real contact links to it) and actions: [up to 4 of this plugin's action names] (buttons on a saved thing's screen). An action may declare input: [fields] (up to 10, typed as a kind's fields: text, longtext, html, json, number, boolean, date, choice with options, link with to, image (issue #288: the id of a raster image in the workspace's files, picked in the dialog from Media); never named id, each a property of its inputSchema, required: true where the inputSchema requires it): run from a row or a detail screen, the app asks for them in a dialog and calls the action with { id, ...input }, and the kernel checks each value by its field type (a link must name a thing of its kind; in a preview, an id the preview made; an image a PNG, JPEG, GIF, WebP or AVIF file of the workspace) before the plugin runs, from every caller, leaving out empty optional values (\"\" or null).",
   `Added since 0.7 (issue #296): experience frames, for what declarative UI and Views cannot do (zoom, a lightbox, keyboard and gesture browsing, drag and drop, maps, timelines). Declare manifest experiences: [{ id, title, description?, mount, kind?, actions? }] (up to 8). mount is media.view (a view of Media's files; needs media.read), contacts.view (a view of the contacts list; crm.contacts.read), kind.view (a view of a kind's list; store.read, and kind), file.panel, contact.panel or thing.panel (a tab on one file, contact or thing; the same scopes, and kind for thing.panel). A view mode is chosen with a switcher next to the core list and remembered for the person; a panel is a tab beside the core details; the core screen is always one click away. The code is experiences/<id>.js: plain JavaScript, no imports, run as a classic script in a sandboxed frame with an opaque origin and a CSP that blocks every request (no fetch, XHR, WebSocket, remote scripts, styles, fonts or images), no forms, popups, nested frames, workers, storage, cookies or eval. It can't fetch or send data, but the browser may still look up web addresses its code names, which can leak small amounts of what it reads. Never put data in addresses, link rels or meta tags; images only from data:, blob: and the signed previewUrl of MEDIA results. "</script" and "<!--" are refused in it. Its only way to data is window.opensignoff (typesTs: ExperienceApi): await opensignoff.ready() for { plugin, experience, mount, kind?, id?, role }; call(op, args) runs one of the read methods MEDIA.list, MEDIA.get, CRM.getContact, CRM.findContacts, CRM.searchContacts, STORE.list, STORE.get, CRM.getHistory (with crm.timeline.read), CRM.getContactFields (with crm.fields.write), MEDIA.getFileFields (with media.fields) and GATE.status (with gate.send), with the same arguments and results as in worker.ts, and nothing else; action(name, input) runs one of the actions listed in the experience's actions as the signed-in person (its roles apply; a send or publish still waits for sign-off); open({ file } | { contact } | { kind, id }) opens a core screen; resize(height) asks for a height; fail(message) gives up. The kernel checks every call against the plugin's scopes and the person's role, allows at most ${CHANNEL_LIMIT.calls} calls a minute per person and experience, and writes each to the plugin log. Text in results is untrusted: set it with textContent, never innerHTML. Style with the --os-* variables. The app draws "From the plugin <name> (<id>)" above the frame, outside it; if the code throws (a rejected promise nobody caught counts), never connects (about 10 seconds), stops answering or navigates, the app shows its own screen and logs why. ${SENSITIVE_INPUT_MESSAGE} The validator warns on password and card fields in the code (experience.sensitive-input). The install card lists each mount in plain words. Added since 0.7 (issue #297): editors. mount file.editor (needs media.write) or contact.editor (needs crm.contacts.write) adds "Open with <title>" on one file or contact. A file editor (shown to Owners and Marketers) gets the bytes with opensignoff.readFile() (a Blob; draw it with createImageBitmap) and calls opensignoff.saveFile(blob, type): the kernel checks the bytes like an upload (a raster image stays raster) and saves a new version; a file nothing uses changes in place, and a file a page or email uses keeps its approved version until a person signs off the new one. A contact editor calls opensignoff.updateContact({ name?, email?, phone? }) as the person, or opensignoff.mergeContacts(otherId), which only asks: the app shows its own dialog and merges only if the person confirms. The frame never names what it writes; the app passes the file or contact the editor is open on. Editors never publish or send, and previews have none.`,
@@ -356,6 +367,7 @@ const AUTHORING_RULES = [
 const DESIGN_SYSTEM = {
   rules: [
     "Use the --os-* CSS variables in View HTML, never fixed colours or fonts: the app puts them in every View frame with the active theme's values, so the screen follows the theme. The validator counts fixed colours and fonts in worker.ts when ui.json has a View, and the install card warns: \"N fixed colours; this screen may not follow your theme\" (a warning, not a refusal; email HTML needs fixed values and is counted too).",
+    "Use the design kit's parts first (designSystem.kit); draw your own only when it can't show what the person needs, with these variables.",
     "Use the spacing and type scales (--os-space-*, --os-size-*) and --os-radius, not your own sizes.",
     "Design for the phone first: one column that widens, nothing wider than the frame.",
     "Support light and dark: the variables change with the mode (the person's choice, else the theme's default, else the system setting); set background and text from them, never one without the other.",
@@ -431,7 +443,19 @@ const BUILDER_GUIDANCE = {
   },
 };
 
-async function getContract() {
+const PLAYBOOK_USE: Record<string, string> = {
+  "daily-work": "Run the business with what is installed.",
+  "build-a-plugin": "Add something the app can't do, or change a plugin.",
+  "review-a-plugin": "Check a plugin that another agent built.",
+  "change-the-core": "Change opensignoff itself, in its repository.",
+  principles: "The ten rules a plugin is built and reviewed by.",
+};
+
+async function getContract(ctx: ToolContext) {
+  // The parts plugins draw with, as the active kit writes them. The core
+  // passes the kit on and knows nothing of what is in it.
+  const look = await readAppearance(ctx.env);
+  const css = await kitCss(ctx.env, look);
   return {
     contractVersion: CONTRACT_VERSION,
     rules: AUTHORING_RULES,
@@ -443,8 +467,13 @@ async function getContract() {
     typesTs: CONTRACT_TYPES_TS,
     example: { name: "notes", description: "A small example: an approvable note kind in the store (an email and who it goes to), an action that asks for its approval, a samples View for the card, and an action that sends it to each approved person with their own name.", files: EXAMPLE_BUNDLE },
     beforeYouBuild: BUILDER_GUIDANCE,
-    designSystem: DESIGN_SYSTEM,
-    steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "request_install or request_upgrade", "it is approved in the inbox, or with approve on a token allowed to approve"],
+    designSystem: {
+      ...DESIGN_SYSTEM,
+      kit: css
+        ? { plugin: look.kit!.plugin, use: "Write plain HTML with these class names in cards and Views before you style anything yourself, and name this plugin in manifest uses.", css: untrustedText(css, "plugin") }
+        : { use: "No design kit is active. The catalog has one (request_install with catalog: design-kit)." },
+    },
+    steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "a review by an agent that did not build it (get_playbook review-a-plugin)", "request_install or request_upgrade", "it is approved in the inbox, or with approve on a token allowed to approve"],
   };
 }
 
@@ -678,18 +707,34 @@ export const MCP_TOOLS: McpTool[] = [
     handler: async (_a, ctx) => userView(ctx.user),
   },
 
+  {
+    name: "get_playbook",
+    description: "How to do the work at hand here, step by step. Without a name: the playbooks there are. Read the one that fits before you start.",
+    access: ANY,
+    effect: "read",
+    inputSchema: obj({ name: { enum: Object.keys(PLAYBOOK_USE) } }),
+    handler: async (a, ctx) => {
+      const open = Object.entries(PLAYBOOK_USE).filter(([n]) => ctx.mayBuild || n === "daily-work");
+      if (a.name === undefined) return { playbooks: open.map(([name, use]) => ({ name, use })) };
+      if (!open.some(([n]) => n === a.name)) throw new ToolError("auth.daily-only", "This connection is for daily work, so only the daily-work playbook is offered.");
+      return { name: a.name, text: PLAYBOOK_TEXT[a.name as string] };
+    },
+  },
+
   // ----------------------------------------------------------------- builder
   {
     name: "get_contract",
+    build: true,
     description: "The plugin contract v0: authoring rules, every scope with its consent text, the manifest and ui.json schemas, the TypeScript types worker.ts may import, and a complete example bundle. Read this before writing a plugin.",
     access: ANY,
     effect: "read",
     inputSchema: obj({}),
-    handler: async () => getContract(),
+    handler: async (_a, ctx) => getContract(ctx),
   },
   {
     name: "validate_plugin",
-    description: "Check a plugin bundle against the contract without installing anything. If a plugin with the same name is installed, the upgrade rules are checked too (higher version, applied migrations unchanged) and the consent report is returned.",
+    build: true,
+    description: "Check a plugin bundle against the contract without installing anything. If a plugin with the same name is installed, the upgrade rules are checked too (higher version, applied migrations unchanged) and the consent report is returned. bundleHash is what a review names.",
     access: ANY,
     effect: "read",
     inputSchema: obj({ bundle: bundleSchema }, ["bundle"]),
@@ -702,17 +747,23 @@ export const MCP_TOOLS: McpTool[] = [
       // fixed colours and fonts in a View (issue #259).
       const warned = [...first.warnings.map((w) => w.message), ...layoutWarnings(bundle)];
       const warnings = warned.length ? { warnings: untrustedData(warned, "plugin") } : {};
-      if (!installed) return { ok: first.ok, mode: "install", errors: bundleErrors(first.errors), ...warnings };
+      // What request_install and request_upgrade also refuse, so a review is
+      // never of files they would not take: no bundleHash unless ok.
+      const kit = first.ok ? kitErrors(bundle) : [];
+      const hash = async (ok: boolean) => (ok ? { bundleHash: await bundleHash(bundle) } : {});
+      if (!installed) return { ok: first.ok && !kit.length, ...(await hash(first.ok && !kit.length)), mode: "install", errors: bundleErrors([...first.errors, ...kit]), ...warnings };
       const r = validateUpgrade(installed.bundle, bundle);
-      const { ok, errors, warnings: _w, manifest: _m, ...full } = r;
+      const { ok: valid, errors, warnings: _w, manifest: _m, ...full } = r;
+      const ok = valid && !kit.length;
       // Credential names, hosts and removed scopes are an Owner's business
       // (issues #31, #61); needsConsent still says whether anything needs it.
       const report = reportFor(full, ctx.user.role);
-      return { ok, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin"), ...warnings };
+      return { ok, ...(await hash(ok)), mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors([...errors, ...kit]), report: untrustedData(report, "plugin"), ...warnings };
     },
   },
   {
     name: "preview_plugin",
+    build: true,
     description: `Install a bundle into an isolated, throwaway preview and summarize its rendered UI. The preview has its own empty database and a fake CRM; nothing it does reaches real contacts, sends anything, creates tickets, emits events or starts workflows: each such call is only recorded as an effect. It is deleted after an hour. Each user may have at most ${PREVIEW_CAP} live previews and start at most ${PREVIEW_LOADS_PER_HOUR} an hour, failed ones included; keep using one with preview_call_action instead of making a new one for every call. Returns a previewId for preview_call_action, and each page's components with a sample of their answers (ui), with the components list a kind shows (components) when ui.json has one. With inbound (a plugin with manifest inbound), it also simulates one call from outside to the inbound action and returns the answer the caller would get; preview_call_action takes inbound too.`,
     access: OWNER_MARKETER,
     effect: "preview",
@@ -773,6 +824,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "preview_call_action",
+    build: true,
     description:
       "Run one action of a plugin preview, as a person would from its UI, or with inbound in place of action, one call from outside to its inbound action (issue #341), with the answer the caller would get. Returns the result and the effects it would have had (contact writes, events, messages waiting for approval), none of which really happened.",
     access: OWNER_MARKETER,
@@ -794,14 +846,15 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "request_install",
+    build: true,
     description:
-      'Ask for a new plugin to be installed. The bundle is validated and put in the approval inbox with its consent screen. It is never installed by this call. Returns the approval id and a link to the inbox. If a plugin of the same name was uninstalled and its database is still kept, keptData is required: "restore" takes that data over (every migration applied to it must be in the bundle unchanged), "clean" deletes it and starts with an empty database. Ask the user which they want. Send either bundle or catalog: catalog names a plugin of list_catalog, and the kernel uses the catalog\'s own bundle. When that plugin is already installed, the ticket is the upgrade to the catalog\'s version instead (for this workspace\'s own version, the card says it replaces its changes; the data is kept); it is refused with the reason list_catalog gives as blocked.',
+      'Ask for a new plugin to be installed. The bundle is validated and put in the approval inbox with its consent screen and its review (a bundle needs one; a catalog plugin does not). It is never installed by this call. Returns the approval id and a link to the inbox. If a plugin of the same name was uninstalled and its database is still kept, keptData is required: "restore" takes that data over (every migration applied to it must be in the bundle unchanged), "clean" deletes it and starts with an empty database. Ask the user which they want. Send either bundle or catalog: catalog names a plugin of list_catalog, and the kernel uses the catalog\'s own bundle. When that plugin is already installed, the ticket is the upgrade to the catalog\'s version instead (for this workspace\'s own version, the card says it replaces its changes; the data is kept); it is refused with the reason list_catalog gives as blocked.',
     access: OWNER,
     effect: "ticket",
-    inputSchema: obj({ bundle: bundleSchema, catalog: pluginNameSchema, keptData: { enum: ["restore", "clean"] } }),
+    inputSchema: obj({ bundle: bundleSchema, review: reviewSchema, catalog: pluginNameSchema, keptData: { enum: ["restore", "clean"] } }),
     handler: async (a, ctx) => {
       if ((a.bundle === undefined) === (a.catalog === undefined)) throw new ToolError("input.invalid", "Send either bundle or catalog, not both.");
-      if (a.catalog === undefined) return requestOutcome(await requestInstall(ctx.env, a.bundle, { keptData: a.keptData }), ctx);
+      if (a.catalog === undefined) return requestOutcome(await requestInstall(ctx.env, a.bundle, { keptData: a.keptData, review: await reviewed(a) }), ctx);
       const name = pluginName(a.catalog);
       const r = await requestFromCatalog(ctx.env, name, { keptData: a.keptData });
       if (!r.ok && r.status === 404) throw new ToolError("catalog.unknown", r.error);
@@ -810,6 +863,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "list_catalog",
+    build: true,
     description:
       'The plugin catalog shipped with this release of opensignoff: each plugin with its version, description, permissions and what this workspace has of it. state is "available" (not installed), "catalog" (installed, the catalog\'s version), "update" (installed from an older catalog version; a newer one is offered) or "own" (installed, but its bundle is this workspace\'s own version; basedOn names the catalog version it was based on, if any). For an Owner, offer says what request_install with catalog would ask for (install or upgrade) and blocked why it cannot. uses lists the plugins it works with (installed, required, inCatalog), and usedBy the plugins that use it (installed ones, and the catalog\'s others that are not installed). Installing a plugin whose required plugin is missing is allowed; request that one too. Nothing is installed by the catalog itself.',
     access: ANY,
@@ -838,6 +892,7 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "request_uninstall",
+    build: true,
     description:
       "Ask for an installed plugin to be uninstalled. It only puts an uninstall ticket in the approval inbox; an Owner must approve it (in the inbox, or with approve on a token allowed to approve). Once approved, the plugin's actions, event handlers, crons and workflows stop, its waiting sign-offs are withdrawn, its public pages are taken down and its keys are removed; its log stays. Its database is kept for 30 days (a later request_install of the same name may restore it) unless deleteData is true, which deletes it when the ticket is approved.",
     access: OWNER,
@@ -851,14 +906,16 @@ export const MCP_TOOLS: McpTool[] = [
   },
   {
     name: "request_upgrade",
-    description: "Ask for an installed plugin to be updated to a new bundle (higher version, applied migrations unchanged). The old version keeps running until an Owner approves the ticket.",
+    build: true,
+    description: "Ask for an installed plugin to be updated to a new bundle (higher version, applied migrations unchanged). Needs a review of exactly these files. The old version keeps running until an Owner approves the ticket.",
     access: OWNER,
     effect: "ticket",
-    inputSchema: obj({ plugin: pluginNameSchema, bundle: bundleSchema }, ["plugin", "bundle"]),
-    handler: async (a, ctx) => requestOutcome(await requestUpgrade(ctx.env, pluginName(a.plugin), a.bundle), ctx),
+    inputSchema: obj({ plugin: pluginNameSchema, bundle: bundleSchema, review: reviewSchema }, ["plugin", "bundle"]),
+    handler: async (a, ctx) => requestOutcome(await requestUpgrade(ctx.env, pluginName(a.plugin), a.bundle, undefined, undefined, await reviewed(a)), ctx),
   },
   {
     name: "rollback_plugin",
+    build: true,
     description:
       "Ask to restore the code and UI of an earlier installed version. It becomes an update ticket, labelled as a rollback in the inbox, whose files are the earlier version's under a new higher version number, keeping every applied migration: the plugin's data is not rolled back. The result lists the migrations newer than the restored code (newerMigrations); the restored code may fail against their tables. Use get_plugin to see the kept versions.",
     access: OWNER,

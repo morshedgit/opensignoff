@@ -1140,10 +1140,15 @@ describe("pages manage the plugin (issue #287)", () => {
   const CHECK_IN = "async checkIn(input: CheckIn, ctx: Ctx) {";
   const STATS = "visitStats(_input: {}, ctx: Ctx) {";
 
-  test("a page with menu.section is refused, with the rule as the message", () => {
-    const b = mutate((p) => (p.ui.pages[1].menu = { section: "Marketing", order: 1 }));
-    expectOnly(b, "ui.page-menu", { file: "ui.json", path: "/pages/1/menu" });
-    assert.equal(validateBundle(b).errors[0].message, "Pages manage the plugin itself and appear on its own screen. User data appears only in the app's own screens: put it in a kind, or in file or contact fields.");
+  test("a page with a menu is a screen of its own; the app's own names, and a page that is also in Settings, are refused", () => {
+    for (const section of ["Marketing", "Contacts", "Media", "Something new"]) assert.deepEqual(validateBundle(mutate((p) => (p.ui.pages[1].menu = { section, order: 1 }))).errors, [], section);
+    for (const section of ["Settings", "home", "Approvals"]) expectOnly(mutate((p) => (p.ui.pages[1].menu = { section })), "ui.page-menu", { file: "ui.json" });
+    expectOnly(mutate((p) => ((p.ui.pages[1].menu = { section: "Marketing" }), (p.ui.pages[1].settings = true))), "ui.page-menu", { file: "ui.json" });
+  });
+
+  test("under Contacts and Media, a plugin's entry may not have the name of one of the app's own", () => {
+    for (const [section, title] of [["Contacts", "Suppressed"], ["contacts", "All  contacts"], ["Media", "All files"], ["Media", "\uff2dedia"]]) expectOnly(mutate((p) => Object.assign(p.ui.pages[1], { title, menu: { section } })), "ui.page-menu", { file: "ui.json" });
+    for (const [section, title] of [["Marketing", "Suppressed"], ["Contacts", "Segments"]]) assert.deepEqual(validateBundle(mutate((p) => Object.assign(p.ui.pages[1], { title, menu: { section } }))).errors, [], title);
   });
 
   test("a settings page is valid; settings is a boolean", () => {

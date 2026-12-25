@@ -170,6 +170,9 @@ async function readPosts(ctx: Ctx): Promise<Post[]> {
   }
 }
 
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const emptyView = (title: string, body: string) => ({ html: `<div class="kit-page"><div class="kit-empty"><h2>${esc(title)}</h2><p>${esc(body)}</p></div></div>` });
+
 export default {
   actions: {
     // The list provider (manifest lists "posts"): the kernel calls it with
@@ -180,6 +183,16 @@ export default {
     async previewPosts(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {
       if (!feedOf(ctx)) return { rows: [] };
       return { rows: await readPosts(ctx) };
+    },
+    async postsView(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {
+      if (!feedOf(ctx)) return emptyView("No blog connected yet", "Add your blog's feed under Plugins, Latest Posts. Its newest posts show here, and an automation can send them.");
+      try {
+        const posts = await readPosts(ctx);
+        if (!posts.length) return emptyView("No posts yet", "Your blog's feed is connected, and it has no posts.");
+        return { html: `<div class="kit-page"><p class="kit-quiet">The newest posts on your website. An automation can send them.</p><ul class="kit-list">${posts.map((p) => `<li><b>${esc(p.title)}</b><span class="kit-quiet kit-code">${esc(p.url)}</span></li>`).join("")}</ul></div>` };
+      } catch (err) {
+        return { html: `<div class="kit-page"><p class="kit-note bad">${esc(err instanceof Error ? err.message : String(err))}</p><p class="kit-quiet">Check the feed's address under Plugins, Latest Posts.</p></div>` };
+      }
     },
     async feedStatus(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {
       const row = ctx.sql.exec<{ url: string; read_at: string | null; read_error: string | null }>("SELECT url, read_at, read_error FROM feed WHERE id = 1").toArray()[0];

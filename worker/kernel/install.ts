@@ -10,7 +10,8 @@ import { compilePlugin } from "./compile.ts";
 import { errorMessage, plugins, type KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
 import { isKeptChoice, withdrawLeftovers, type KeptChoice } from "./uninstall.ts";
-import { logoErrors } from "./appearance.ts";
+import { kitErrors, logoErrors } from "./appearance.ts";
+import type { PluginReview } from "./plugin-review.ts";
 
 export type ConsentReport = Omit<UpgradeReport, "ok" | "errors" | "manifest">;
 
@@ -119,7 +120,7 @@ async function eventDescription(env: KernelEnv, type: string): Promise<string> {
 // and again when the ticket is approved.
 // `catalog` (issue #343): set only by the kernel's catalog path (catalog.ts), which
 // loads the bundle itself; the card then says it is the catalog's.
-export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { keptData?: unknown; catalog?: CatalogTicket } = {}): Promise<RequestResult> {
+export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { keptData?: unknown; catalog?: CatalogTicket; review?: PluginReview } = {}): Promise<RequestResult> {
   if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
   if (opts.keptData !== undefined && !isKeptChoice(opts.keptData)) return { ok: false, status: 400, error: 'keptData must be "restore" or "clean"' };
   // The contract validator, running in the kernel Worker.
@@ -142,7 +143,7 @@ export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { ke
   } else if (opts.keptData === "restore") {
     return { ok: false, status: 409, error: `no database of an uninstalled ${manifest.name} is kept, so there is nothing to restore` };
   }
-  const scopeErrors = [...(await eventScopeErrors(env, manifest)), ...(await logoErrors(env, manifest))];
+  const scopeErrors = [...(await eventScopeErrors(env, manifest)), ...(await logoErrors(env, manifest)), ...kitErrors(bundle)];
   if (scopeErrors.length > 0) return { ok: false, status: 422, error: "bundle is not valid", errors: scopeErrors };
   const compile = await compileErrors(bundle);
   if (compile.length > 0) return { ok: false, status: 422, error: "worker.ts does not compile, so no sign-off was requested", errors: compile };
@@ -154,7 +155,7 @@ export async function requestInstall(env: KernelEnv, bundle: unknown, opts: { ke
     plugin: manifest.name,
     scope: "kernel.install",
     title: `Install ${manifest.displayName ?? manifest.name} ${manifest.version}${opts.catalog ? " from the catalog" : ""}${keptData === "restore" ? " with its kept data" : keptData === "clean" ? ", deleting its kept data" : ""}`,
-    request: { bundle, items: await consentItems(env, manifest), ...(keptData ? { keptData } : {}), ...(opts.catalog ? { catalog: catalogLabel(opts.catalog) } : {}) },
+    request: { bundle, items: await consentItems(env, manifest), ...(keptData ? { keptData } : {}), ...(opts.catalog ? { catalog: catalogLabel(opts.catalog) } : {}), ...(opts.review ? { review: opts.review } : {}) },
   });
   return { ok: true, ticket };
 }
@@ -180,7 +181,7 @@ function catalogLabel(c: CatalogTicket): CatalogTicket {
   return { version: c.version, replacesOwn: c.replacesOwn === true, basedOn: c.basedOn ?? null };
 }
 
-export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown, rollback?: RollbackInfo, catalog?: CatalogTicket): Promise<RequestResult> {
+export async function requestUpgrade(env: KernelEnv, name: string, bundle: unknown, rollback?: RollbackInfo, catalog?: CatalogTicket, review?: PluginReview): Promise<RequestResult> {
   if (!isBundle(bundle)) return { ok: false, status: 400, error: "bundle must map paths to file text" };
   const current = await plugins(env, name).installed();
   if (!current) return { ok: false, status: 404, error: "plugin is not installed" };
@@ -188,7 +189,7 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
   if (!full.ok || !full.manifest) return { ok: false, status: 422, error: "upgrade is not valid", errors: full.errors };
   const { ok: _ok, errors: _errors, manifest, ...report } = full;
   if (!rollback) {
-    const scopeErrors = [...(await eventScopeErrors(env, manifest)), ...(await logoErrors(env, manifest))];
+    const scopeErrors = [...(await eventScopeErrors(env, manifest)), ...(await logoErrors(env, manifest)), ...kitErrors(bundle)];
     if (scopeErrors.length > 0) return { ok: false, status: 422, error: "upgrade is not valid", errors: scopeErrors };
   }
   const compile = await compileErrors(bundle);
@@ -208,6 +209,7 @@ export async function requestUpgrade(env: KernelEnv, name: string, bundle: unkno
       report,
       items: [...(await consentItems(env, manifest, installedManifest(current.bundle))), ...loosenedItems(report.loosenedEvents)],
       ...(catalog ? { catalog: catalogLabel(catalog) } : {}),
+      ...(review ? { review } : {}),
       ...(rollback ? { rollback: { restoredVersion: rollback.restoredVersion, fromVersion: current.version, newerMigrations: rollback.newerMigrations, codeMigrations: rollback.codeMigrations } } : {}),
     },
   });

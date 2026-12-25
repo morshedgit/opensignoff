@@ -77,9 +77,10 @@ describe("schema (issue #294)", () => {
     // 0047_email_engagement adds a column to (issue #309), contact_consents,
     // which 0048_consent_address adds a column to (issue #323), and events
     // and flow_runs, which 0049_cause_lineage adds a column to (issue #322),
-    // and mcp_tokens, which 0060_mcp_oauth adds a column to (issue #406).
+    // mcp_tokens, which 0060_mcp_oauth adds a column to (issue #406), and
+    // appearance, which 0065_design_kit makes again with a third slot.
     const after = new Set((JSON.parse(master(db)) as unknown[]).map((r) => JSON.stringify(r)));
-    const changedLater = new Set(["files", "public_files", "item_approvals", "sends", "sending_settings", "contact_consents", "events", "flow_runs", "users", "mcp_tokens"]);
+    const changedLater = new Set(["files", "public_files", "item_approvals", "sends", "sending_settings", "contact_consents", "events", "flow_runs", "users", "mcp_tokens", "appearance"]);
     for (const r of JSON.parse(before.master) as { name: string }[]) {
       if (changedLater.has(r.name)) continue;
       assert.ok(after.has(JSON.stringify(r)), `0043_schema did not run: ${JSON.stringify(r)}`);

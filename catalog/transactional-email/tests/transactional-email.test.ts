@@ -84,7 +84,7 @@ describe("transactional-email: the bundle", () => {
     // Issue #467: nothing to configure, so no pages; what the kinds show is
     // in the components list, shown only under the kinds' menu entries.
     assert.deepEqual(p.ui, []);
-    assert.deepEqual(p.components?.map((x) => x.id), ["stat-sent", "stat-held", "samples"]);
+    assert.deepEqual(p.components?.map((x) => x.id), ["stat-sent", "stat-held", "samples", "approval-samples"]);
   });
 
   // Issue #419, from #416: the preview's emit checks `data` as a real emit
@@ -161,6 +161,9 @@ describe("transactional-email: a triggered email, each person their own link", (
     assert.match(html, /Transactional email/);
     assert.match(html, /without checking marketing consent, so it must not carry promotions/);
     assert.ok(html.includes(LINK("ann")), "Ann's own link in the samples");
+    // No design kit reaches an approval, so it brings its own styles.
+    assert.match(html, /<style>[^<]*\.kit-note\.bad\{background/);
+    assert.doesNotMatch(html, /kit-status|#plain/);
   });
 
   test("tagging a contact with no marketing consent sends them their own email", async () => {
@@ -525,7 +528,7 @@ describe("transactional-email: values from the event, through a website hook", (
     });
     await approveItem("askMessage", pages);
     const sam = `sam${n}@example.com`;
-    const link = `https://example.com/redesign/sam-${n}`;
+    const link = `https://example.com/orders/${n}`;
     const r = await t.k.post("/test/inbound/site-worker", { plugin: "site-hooks", path: "/link-ready", body: { email: sam, name: "Sam Example", download_url: link, order: "example.net/login x" } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.status, 200, JSON.stringify(r.body));

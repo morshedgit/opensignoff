@@ -128,8 +128,9 @@ describe("the image field type and the card declarations in the contract", () =>
     assert.ok(storeErrors([{ ...VENUE_KIND, fields: [{ name: "pic", title: "Pic", type: "picture" }] }]).length > 0, "an unknown type is still refused");
   });
 
-  test("negative: a menu area may not be named Media, the app's own screen", () => {
-    const errs = storeErrors([{ ...VENUE_KIND, menu: { section: "media" } }]);
+  test("a kind may be an entry of Media; negative: not of an area that is the app's alone", () => {
+    assert.deepEqual(storeErrors([{ ...VENUE_KIND, menu: { section: "media" } }]), []);
+    const errs = storeErrors([{ ...VENUE_KIND, menu: { section: "approvals" } }]);
     assert.ok(errs.some((e) => e.startsWith("manifest.menu") && e.includes("app's own sections")), String(errs));
   });
 });
@@ -522,7 +523,7 @@ describe("the shell: the Media screen", () => {
     assert.equal(parseHash("#/media/not-an-id").kind, "not-found");
     const nav = sidebar(OWNER, { kinds: [], pages: [], cards: [] } as never, "#/media", { business: null, waiting: null, running: null, session: null } as never);
     const links = findAll(nav, (e) => e.tag === "a" && e.attrs.class === "ni").map((e) => e.attrs.href);
-    assert.equal(links[links.indexOf("#/contacts") + 1], "#/media");
+    assert.ok(links.indexOf("#/media") > links.indexOf("#/contacts"));
     assert.equal(findAll(nav, (e) => e.attrs.href === "#/media")[0].attrs["aria-current"], "page");
   });
 

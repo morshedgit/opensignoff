@@ -2,8 +2,8 @@
   "contractVersion": "0.7",
   "name": "segments",
   "displayName": "Segments",
-  "version": "4.4.0",
-  "description": "Groups of contacts: people you list by email, plus everyone matching tags and recent activity. Each segment shows its members right now.",
+  "version": "4.5.0",
+  "description": "Groups of contacts you can email together. Groups of contacts: people you list by email, plus everyone matching tags and recent activity. Each segment shows its members right now.",
   "author": {
     "name": "opensignoff catalog",
     "url": "https://github.com/morshedgit/opensignoff"
@@ -27,8 +27,8 @@
         "plural": "Segments",
         "description": "Members are the people you listed plus, when any rule is set, every contact matching all the rules.",
         "menu": {
-          "section": "Marketing",
-          "order": 30
+          "section": "Contacts",
+          "order": 10
         },
         "list": {
           "view": "table",
@@ -480,6 +480,12 @@
         "additionalProperties": false,
         "properties": {}
       }
+    }
+  ],
+  "uses": [
+    {
+      "plugin": "design-kit",
+      "required": true
     }
   ]
 }

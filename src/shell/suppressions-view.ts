@@ -1,8 +1,7 @@
 // The suppression list (issues #162, #218 and #221, docs/kernel.md section
-// 19): the fourth tab of the Contacts screen (contacts-view.ts), at
-// #/contacts/suppressions.
+// 19): a part of the Suppressed screen (contacts-view.ts).
 //
-// An Owner's tab, because it holds addresses: the ones a provider reported
+// An Owner's, because it holds addresses: the ones a provider reported
 // (a permanent bounce or a spam complaint). An unsubscribe by the
 // link is not here, it is a stop on the contact, and the tab says so. Each
 // entry shows the address, the reason in the kernel's words, the date, and
@@ -13,7 +12,7 @@
 // Issue #224: a search by address reaches entries past the newest 500, and
 // the removals (who, when, never the address) are listed below the entries.
 import { KernelApiError, type KernelClient, type SuppressionInfo, type SuppressionRemoval } from "./client.ts";
-import { errorBox, errorMessages } from "./common.ts";
+import { errorBox, errorMessages, Folds } from "./common.ts";
 import { contactHref } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
@@ -39,6 +38,7 @@ export class SuppressionsView {
   // The address searched for ("" for the whole list).
   #search = "";
   #status: Status | undefined;
+  readonly #folds = new Folds();
 
   constructor(o: SuppressionsOptions) {
     this.#o = o;
@@ -47,6 +47,7 @@ export class SuppressionsView {
   // Messages and confirm steps do not survive leaving the tab
   // (contacts-view.ts).
   reset(): void {
+    this.#folds.clear();
     this.#confirm = null;
     this.#search = "";
     this.#status = undefined;
@@ -81,19 +82,16 @@ export class SuppressionsView {
     const st = this.#status;
     const fmt = (iso: string) => formatValue(iso, "datetime", this.#o.format);
     return [
-      h("p", { id: "suppressions-holds" }, "The addresses a provider reported: a permanent bounce or a spam complaint. An address on this list gets no marketing, whatever its contact agreed to; after a permanent bounce it gets nothing at all."),
       // The unsubscribe link writes a stop on the contact and nothing here
-      // (worker/kernel/unsubscribe.ts), so this tab says where to look.
-      h("p", { id: "suppressions-not-unsubscribes" }, "An unsubscribe by the link in an email is not on this list. It is kept with the contact as a stop: open the contact to see it, or to record that they agreed again."),
-      h("p", { class: "attention", id: "suppressions-no-consent" }, "Removing an entry gives no consent by itself: marketing goes to that person only if they agreed."),
+      // (worker/kernel/unsubscribe.ts), so this says where to look.
+      h("p", { class: "muted", id: "suppressions-holds" }, "After a permanent bounce an address gets nothing at all. Someone who unsubscribed is not listed here: their contact shows it."),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "suppressions-status" }, st.messages.join(" ")) : errorBox("Could not remove the entry.", st.messages)) : null,
       this.#searchForm(),
       ...(list.length === 0
-        ? [h("p", { class: "card empty", id: "suppressions-empty" }, this.#search === "" ? "No address is on the suppression list." : "That address is not on the suppression list.")]
+        ? [h("p", { class: "card empty", id: "suppressions-empty" }, this.#search === "" ? "No address has bounced or complained." : "That address is not on the suppression list.")]
         : list.map((e) => this.#entry(e))),
       ...(this.#search === "" && list.length >= LIST_MAX ? [h("p", { class: "muted small", id: "suppressions-capped" }, `Only the newest ${LIST_MAX} entries are shown. Search for an address to find any other.`)] : []),
-      h("h2", {}, "Removals"),
-      removals instanceof Error
+      this.#folds.node("suppression-removals-fold", "Removed from this list", removals instanceof Error
         ? errorBox("Could not load the removals.", errorMessages(removals))
         : removals.length === 0
           ? h("p", { class: "muted", id: "suppression-removals-empty" }, "No entry has been removed from the list.")
@@ -107,7 +105,7 @@ export class SuppressionsView {
                   `Removed ${fmt(r.removedAt)} by ${one(r.removedByName ?? r.removedBy)}. It was listed as ${(REASON[r.reason] ?? one(r.reason)).toLowerCase()} since ${fmt(r.listedAt)}.`,
                 ),
               ),
-            ),
+            )),
     ];
   }
 

@@ -47,7 +47,8 @@ export type CheckedComponent =
   | { ok: false; type: string; id: string; problems: string[] };
 
 // `settings` also shows the page as an entry under Settings (issue #287).
-export type CheckedPage = { id: string; title: string; settings?: boolean; components: CheckedComponent[] };
+// `menu` makes it a whole page of the app's menu instead.
+export type CheckedPage = { id: string; title: string; settings?: boolean; menu?: { section: string; order?: number }; components: CheckedComponent[] };
 
 // `components`: the top-level list (issue #467), shown only where a kind or
 // an approval names them (a kind's stats, its list's empty state, a thing's
@@ -70,10 +71,10 @@ const KNOWN = new Set<string>(COMPONENT_TYPES);
 export function checkUi(doc: unknown): CheckedUi {
   const envelopeErrors = validateSchema(ENVELOPE, doc, ENVELOPE);
   if (envelopeErrors.length) return { ok: false, problems: envelopeErrors.map(describe) };
-  const { pages, components } = doc as { pages: { id: string; title: string; settings?: boolean; components: Record<string, unknown>[] }[]; components?: Record<string, unknown>[] };
+  const { pages, components } = doc as { pages: { id: string; title: string; settings?: boolean; menu?: { section: string; order?: number }; components: Record<string, unknown>[] }[]; components?: Record<string, unknown>[] };
   return {
     ok: true,
-    pages: pages.map((page) => ({ id: page.id, title: page.title, ...(page.settings === true ? { settings: true } : {}), components: page.components.map(checkComponent) })),
+    pages: pages.map((page) => ({ id: page.id, title: page.title, ...(page.settings === true ? { settings: true } : {}), ...(page.menu ? { menu: page.menu } : {}), components: page.components.map(checkComponent) })),
     // Only the types a kind can name (ui.schema.json); a Section here is an error box.
     components: (components ?? []).map((c) => (c.type === "StatCard" || c.type === "View" ? checkComponent(c) : { ok: false as const, type: typeof c.type === "string" ? c.type : "", id: typeof c.id === "string" ? c.id : "", problems: ["Only a StatCard or a View may be in the components list."] })),
   };

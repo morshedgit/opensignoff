@@ -226,36 +226,17 @@ async function noted<T>(ctx: Ctx, op: string, target: string, name: string, size
   }
 }
 
-const VIEW_CSS = `<style>
-*{box-sizing:border-box}
-body{margin:0;background:var(--os-bg);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5}
-.wrap{display:flex;flex-direction:column;gap:var(--os-space-sm);padding:var(--os-space-md);max-width:860px;margin:0 auto}
-h2{margin:0;font-family:var(--os-font-heading);font-size:var(--os-size-lg)}
-.does{margin:0;font-size:var(--os-size-base)}
-.does em{font-style:normal;font-weight:600}
-.muted{color:var(--os-muted);margin:0}
-.warn{margin:0;padding:var(--os-space-sm) var(--os-space-md);border:1px solid var(--os-warning);background:var(--os-warning-soft);border-radius:var(--os-radius)}
-details{border:1px solid var(--os-border);background:var(--os-surface);border-radius:var(--os-radius)}
-summary{cursor:pointer;padding:var(--os-space-sm) var(--os-space-md);font-weight:600}
-.in{padding:0 var(--os-space-md) var(--os-space-md)}
-.in p,.in li{color:var(--os-muted)}
-ol{margin:0;padding-left:1.25em}
-dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px var(--os-space-sm)}
-dt{color:var(--os-muted)}dd{margin:0}
-code{font-family:var(--os-font-mono);font-size:var(--os-size-xs)}
-</style>`;
-
-const fold = (title: string, inner: string, id: string) => `<details id="${id}"><summary>${esc(title)}</summary><div class="in">${inner}</div></details>`;
+const fold = (title: string, inner: string, id: string) => `<details class="kit-more" id="${id}"><summary>${esc(title)}</summary><div class="kit-in">${inner}</div></details>`;
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`);
 const when = (iso: string) => iso.replace("T", " ").slice(0, 16) + " UTC";
 
-const SETUP = `<ol>
+const SETUP = `<ol class="kit-steps">
 <li>In the Google Cloud console, make a project (or pick one) and turn on the Google Drive API.</li>
-<li>Set up the OAuth consent screen. Add the scope <code>https://www.googleapis.com/auth/drive.file</code> only. Publish the app ("In production"): while it is in Testing, Google ends its refresh tokens after 7 days and backups stop.</li>
+<li>Set up the OAuth consent screen. Add the scope <code class="kit-code">https://www.googleapis.com/auth/drive.file</code> only. Publish the app ("In production"): while it is in Testing, Google ends its refresh tokens after 7 days and backups stop.</li>
 <li>Make an OAuth client ID of type "Web application" and note its client id and client secret.</li>
-<li>Get a refresh token for that client with the <code>drive.file</code> scope and offline access, signed in as the Google account whose Drive keeps the backups. The plugin's README shows one way.</li>
-<li>Here, open About this plugin, Keys it uses, and connect <code>google</code> with the client id, client secret and refresh token.</li>
-<li>In Settings, Backups, choose this plugin as the destination and type the folder name, such as <code>opensignoff-backups</code>. An Owner approves it once; the folder is made in My Drive at the first backup.</li>
+<li>Get a refresh token for that client with the <code class="kit-code">drive.file</code> scope and offline access, signed in as the Google account whose Drive keeps the backups. The plugin's README shows one way.</li>
+<li>Here, under Keys it uses, connect <code class="kit-code">google</code> with the client id, client secret and refresh token.</li>
+<li>In Settings, Backups, choose this plugin as the destination and type the folder name, such as <code class="kit-code">opensignoff-backups</code>. An Owner approves it once; the folder is made in My Drive at the first backup.</li>
 </ol>`;
 
 export default {
@@ -269,27 +250,27 @@ export default {
       const folder = ctx.sql.exec("SELECT target, id FROM folders ORDER BY at DESC LIMIT 1").toArray()[0] as { target: string; id: string } | undefined;
       const target = last?.target ?? folder?.target;
       const head = target
-        ? `<p class="does" id="drive-does">Saves your encrypted backups to the folder <em>${esc(target)}</em> in Google Drive.</p>`
-        : `<p class="does" id="drive-does">Saves your encrypted backups to a folder in your Google Drive, once it is set up and an Owner chose it under Settings, Backups.</p>`;
+        ? `<p id="drive-does">Saves your encrypted backups to the folder <b>${esc(target)}</b> in Google Drive.</p>`
+        : `<p id="drive-does">Saves your encrypted backups to a folder in your Google Drive, once it is set up and an Owner chose it under Settings, Backups.</p>`;
       const lastLine = last
-        ? `<p class="muted" id="drive-last">Last upload ${esc(when(last.at))}: a backup of ${esc(size(total))}.</p>`
-        : `<p class="muted" id="drive-last">Nothing uploaded yet.</p>`;
-      const problem = failed && (!last || failed.at > last.at) ? `<p class="warn" id="drive-problem">The last try did not work (${esc(when(failed.at))}): ${esc(failed.error)}</p>` : "";
+        ? `<p id="drive-last"><span class="kit-status good">Last backup ${esc(when(last.at))}</span> <span class="kit-quiet">${esc(size(total))}</span></p>`
+        : `<p id="drive-last"><span class="kit-status">Nothing backed up yet</span></p>`;
+      const problem = failed && (!last || failed.at > last.at) ? `<p class="kit-note bad" id="drive-problem">The last try did not work (${esc(when(failed.at))}): ${esc(failed.error)}</p>` : "";
       const technical = [
         fold("How to set it up", SETUP, "drive-setup"),
         fold(
-          "Technical details",
-          `<dl>` +
-            `<dt>Folder</dt><dd>${folder ? `<code>${esc(folder.target)}</code>, Drive id <code>${esc(folder.id)}</code>` : "Not made yet"}</dd>` +
-            `<dt>Files</dt><dd>One per backup part and one manifest per backup, named <code>&lt;backup id&gt;/part-…</code> and <code>&lt;backup id&gt;/manifest.json</code>. They are encrypted; neither Google nor this plugin can read them.</dd>` +
-            `<dt>Access</dt><dd>The <code>drive.file</code> scope: only the files and folders this plugin made. It cannot see anything else in the Drive.</dd>` +
+          "Details for your developer",
+          `<dl class="kit-facts">` +
+            `<dt>Folder</dt><dd>${folder ? `<code class="kit-code">${esc(folder.target)}</code>, Drive id <code class="kit-code">${esc(folder.id)}</code>` : "Not made yet"}</dd>` +
+            `<dt>Files</dt><dd>One per backup part and one manifest per backup, named <code class="kit-code">&lt;backup id&gt;/part-…</code> and <code class="kit-code">&lt;backup id&gt;/manifest.json</code>. They are encrypted; neither Google nor this plugin can read them.</dd>` +
+            `<dt>Access</dt><dd>The <code class="kit-code">drive.file</code> scope: only the files and folders this plugin made. It cannot see anything else in the Drive.</dd>` +
             `<dt>Uploads</dt><dd>Resumable, in chunks of 4 MB; old backups are deleted by the retention you set under Settings, Backups.</dd>` +
-            `<dt>Key</dt><dd>The credential <code>google</code>. opensignoff keeps it and gets short-lived access tokens with it; this plugin never sees them.</dd>` +
+            `<dt>Key</dt><dd>The credential <code class="kit-code">google</code>. opensignoff keeps it and gets short-lived access tokens with it; this plugin never sees them.</dd>` +
             `</dl>`,
           "drive-technical",
         ),
       ].join("");
-      return { html: `${VIEW_CSS}<div class="wrap"><h2>Backup to Google Drive</h2>${head}${lastLine}${problem}${technical}</div>` };
+      return { html: `<div class="kit-page">${lastLine}${head}${problem}${technical}</div>` };
     },
   },
   backup: {

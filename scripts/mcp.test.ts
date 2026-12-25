@@ -6,11 +6,13 @@ import { readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { Bundle } from "../contract/v0/validate.ts";
-import { approvalProblems, headline } from "../src/shell/approvals.ts";
+import { httpClient } from "../src/shell/client.ts";
+import { textContent } from "../src/shell/vdom.ts";
+import { ApprovalInbox, approvalProblems, headline } from "../src/shell/approvals.ts";
 import { payloadDigest } from "../src/shell/digest.ts";
 import { contractText, GENERATED } from "./gen-contract-text.ts";
 import { startKernel, type Started } from "./harness.ts";
-import { api, bundle, exampleBundle, OPEN_INPUT, probeWorker, setBusiness, stashBundle, type Session } from "./kit.ts";
+import { api, bundle, exampleBundle, OPEN_INPUT, probeWorker, setBusiness, stashBundle, type Session, withReview } from "./kit.ts";
 
 let k: Started;
 let A: ReturnType<typeof api>;
@@ -40,7 +42,7 @@ async function connect(t: string): Promise<Client> {
 
 type ToolOut = { isError: boolean; value: any; text: string };
 async function call(client: Client, name: string, args: Record<string, unknown> = {}): Promise<ToolOut> {
-  const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text: string }[] };
+  const r = (await client.callTool({ name, arguments: withReview(name, args) })) as { isError?: boolean; content: { type: string; text: string }[] };
   const text = r.content.map((c) => c.text).join("");
   return { isError: r.isError === true, value: JSON.parse(text), text };
 }
@@ -315,7 +317,82 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.ok(page >= 0 && page < 3, "the page rule comes before the details");
     // Issue #295: user data appears only inside the app's own screens,
     // through the mounts the contract declares; no menu page for it.
-    assert.match(r.rules[page], /manages the plugin itself[\s\S]*User data appears only inside the app's own screens, through the mounts the contract declares[\s\S]*is a store kind[\s\S]*media\.fields, contactFields[\s\S]*cannot add a menu page for user data[\s\S]*settings: true is also an entry of the menu's Settings area[\s\S]*ui\.page-menu: "Pages manage the plugin itself and appear on its own screen\. User data appears only in the app's own screens: put it in a kind, or in file or contact fields\."[\s\S]*ui\.page-form-kind[\s\S]*ui\.page-reads-kind/);
+    assert.match(r.rules[page], /manages the plugin itself[\s\S]*User data appears only inside the app's own screens, through the mounts the contract declares[\s\S]*ui\.page-form-kind[\s\S]*ui\.page-reads-kind/);
+  });
+
+  test("get_playbook: how to do each kind of work; a daily-work connection has only its own, and no building tools", async () => {
+    const c = await connect(tokens.owner);
+    const all = await ok(c, "get_playbook");
+    assert.deepEqual(all.playbooks.map((p: { name: string }) => p.name), ["daily-work", "build-a-plugin", "review-a-plugin", "change-the-core", "principles"]);
+    assert.match((await ok(c, "get_playbook", { name: "build-a-plugin" })).text, /scripts\/sandbox\.ts/);
+    const made = await A.post("/mcp/tokens", { userId: owner.user.id, label: "Daily", mayBuild: false, mayApprove: true }, owner);
+    assert.equal(made.body.info.mayBuild, false);
+    const daily = await connect(made.body.token);
+    const names = (await daily.listTools()).tools.map((t) => t.name);
+    for (const n of ["get_contract", "validate_plugin", "request_install", "request_upgrade"]) assert.ok(!names.includes(n), n);
+    assert.ok(names.includes("save_thing") && names.includes("get_playbook"));
+    assert.deepEqual((await ok(daily, "get_playbook")).playbooks.map((p: { name: string }) => p.name), ["daily-work"]);
+    await fails(daily, "get_playbook", { name: "build-a-plugin" }, "auth.daily-only");
+    await fails(daily, "validate_plugin", { bundle: exampleBundle() }, "auth.daily-only");
+    // It decides nothing about plugins, even with approving on.
+    const asked = await ok(c, "request_install", { bundle: bundle({ name: "asked-by-another" }) });
+    const said = await ok(daily, "approve", { approvalId: asked.approvalId });
+    assert.equal(said.decided, false);
+    assert.match(said.note, /for daily work, so plugins are approved in the app/);
+    assert.equal((await A.post(`/approvals/${asked.approvalId}/decision`, { decision: "reject" }, owner)).status, 200);
+    assert.equal((await A.post(`/mcp/tokens/${made.body.info.id}/build-switch`, { mayBuild: true }, owner)).status, 200);
+    assert.ok((await daily.listTools()).tools.some((t) => t.name === "request_install"), "takes effect at once");
+  });
+
+  test("a bundle needs a review of exactly these files; its open concerns are on the approval and stop nothing", async () => {
+    const c = await connect(tokens.owner);
+    const b = bundle({ name: "reviewed-one" });
+    await fails(c, "request_install", { bundle: b, review: undefined }, "review.required");
+    const { bundleHash } = await ok(c, "validate_plugin", { bundle: b });
+    const review = { bundleHash, reviewer: "a second agent", sawPictures: false, summary: "Works, one thing to know.", concerns: [{ principle: 5, concern: "The card says the name twice.", reason: "The second is the link." }] };
+    await fails(c, "request_install", { bundle: { ...b, "ui.json": `${b["ui.json"]} ` }, review }, "review.required");
+    const r = await ok(c, "request_install", { bundle: b, review });
+    const item = await opened(owner, r.approvalId);
+    assert.deepEqual(item.payload.review, review);
+    assert.deepEqual(approvalProblems(item as never), [], "the shell offers Approve");
+    const inbox = new ApprovalInbox({
+      client: httpClient(`${k.url.origin}/api`, (input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.set("cookie", owner.cookie);
+        return fetch(input, { ...init, headers });
+      }),
+      onChange() {},
+    });
+    await inbox.render();
+    inbox.openLine(r.approvalId);
+    const card = textContent(await inbox.render());
+    assert.match(card, /The AI's review: one concern left.*did not see the screens.*Written by the AI that asked.*opensignoff has not checked it.*Works, one thing to know\..*The card says the name twice\.Why it stays: The second is the link\..*Reviewed by: a second agent/);
+    assert.doesNotMatch(card, /cannot be shown/);
+    // Hidden characters in the review, or a shape not known, withhold Approve.
+    for (const bad of [{ ...review, summary: "Fi\u202ene." }, { ...review, reviewer: "a\u200bgent" }, { ...review, concerns: [{ ...review.concerns[0], reason: "x\u2066y" }] }]) assert.match(approvalProblems({ ...item, payload: { ...item.payload, review: bad } } as never).join(" "), /The AI's review contains hidden characters/);
+    assert.match(approvalProblems({ ...item, payload: { ...item.payload, review: { summary: 1 } } } as never).join(" "), /review that came with it is not in a known shape/);
+    await approveAsPerson(owner, r.approvalId);
+    assert.equal((await k.get("/test/plugins/reviewed-one/state")).body.installed.version, "1.0.0");
+    const next = bundle({ name: "reviewed-one", version: "1.1.0" });
+    await fails(c, "request_upgrade", { plugin: "reviewed-one", bundle: next, review: undefined }, "review.required");
+    await fails(c, "request_upgrade", { plugin: "reviewed-one", bundle: next, review }, "review.required");
+    // An update that would be refused gets no hash to review.
+    const same = await ok(c, "validate_plugin", { bundle: b });
+    assert.equal(same.ok, false);
+    assert.equal(same.bundleHash, undefined);
+  });
+
+  test("validate_plugin refuses a design kit that request_install would refuse, and gives no hash for it", async () => {
+    const c = await connect(tokens.owner);
+    const b = bundle({ name: "loose-kit" });
+    b["manifest.json"] = JSON.stringify({ ...JSON.parse(b["manifest.json"]), kit: true });
+    const r = await ok(c, "validate_plugin", { bundle: { ...b, "kit.css": "p{display:none}" } });
+    assert.equal(r.ok, false);
+    assert.equal(r.bundleHash, undefined);
+    assert.match(JSON.stringify(r.errors), /kit\.selector/);
+    const good = await ok(c, "validate_plugin", { bundle: { ...b, "kit.css": ".kit-a{color:red}" } });
+    assert.equal(good.ok, true, JSON.stringify(good.errors));
+    assert.equal(typeof good.bundleHash, "string");
   });
 
   test("the embedded contract text is up to date (run node scripts/gen-contract-text.ts)", () => {
@@ -334,7 +411,8 @@ describe("builder: contract, validate, preview, request install", () => {
     const codes = bad.errors.map((e: { code: string }) => e.code);
     for (const code of ["bundle.package-json", "worker.value-import", "migrations.statement"]) assert.ok(codes.includes(code), `${code} in ${codes}`);
     const good = await ok(c, "validate_plugin", { bundle: exampleBundle() });
-    assert.deepEqual(good, { ok: true, mode: "install", errors: [] });
+    assert.match(good.bundleHash, /^[0-9a-f]{64}$/);
+    assert.deepEqual({ ...good, bundleHash: "" }, { ok: true, bundleHash: "", mode: "install", errors: [] });
     // Issue #260: a long flat form is valid, with a warning.
     const long = { ...exampleBundle() };
     const m = JSON.parse(long["manifest.json"]);

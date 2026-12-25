@@ -441,6 +441,17 @@ export class Experiences {
     return h("div", { class: "experience-screen" }, switcher, spec && failed ? failedNotice(this.host, spec, failed, "the standard view") : null, await core());
   }
 
+  // A page of its own in the menu, or null when no plugin has it. There is no
+  // screen of the app behind it, so a frame that failed says so and offers
+  // to try again.
+  async page(me: WorkspaceUser, plugin: string, id: string): Promise<VNode | null> {
+    const info = (await this.#mounted("page")).find((e) => e.plugin === plugin && e.id === id);
+    if (!info) return null;
+    const spec = { info, role: me.role };
+    const failed = this.host.failure(spec);
+    return h("div", { class: "experience-screen", id: "experience-screen" }, h("h1", {}, one(info.title)), failed === null ? experienceBlock(this.host, spec) : failedNotice(this.host, spec, failed, "nothing else"));
+  }
+
   // A detail screen with its panels: tabs above. Defaults to Details unless
   // the kind declares `detail.panel`, in which case that panel opens first
   // (with Details one click away and shown automatically if the panel fails).
