@@ -471,8 +471,10 @@ export class SigninViews {
     const state = this.#status.get("form");
     const config: SigninConfig = current?.config ?? preset?.config ?? { kind: "oidc" };
     const keep = (k: string, fallback = "") => state?.keep?.[k] ?? fallback;
-    const shortName = keep("id", named?.id ?? "");
-    const callback = current ? current.callbackUrl : (s.callbackPattern?.replace("{id}", shortName || "sso") ?? null);
+    // A free one, so the address shown is the one it will have.
+    const free = ["sso", ...Array.from({ length: 98 }, (_, i) => `sso-${i + 2}`)].find((x) => !s.providers.some((p) => p.id === x)) ?? "sso";
+    const shortName = keep("id", named?.id ?? free);
+    const callback = current ? current.callbackUrl : (s.callbackPattern?.replace("{id}", shortName || free) ?? null);
     const trust = state?.keep ? state.keep.trustEmails === "yes" : (current?.trustEmails ?? preset?.trustEmails ?? false);
     const fields = s.fields.filter((f) => f.kinds.includes(config.kind));
     // A preset's address with a part only this business knows.
@@ -504,7 +506,7 @@ export class SigninViews {
           { class: "field", id: "signin-more" },
           h("summary", {}, "Details for your developer"),
           field("signin-provider", "label", "Name on the button", { type: "text", autocomplete: "off", value: keep("label", current?.label ?? named?.label ?? "Single sign-on") }),
-          current ? null : field("signin-provider", "id", "Short name", { type: "text", autocomplete: "off", value: shortName || "sso" }, "Part of the address to paste at the provider. It cannot be changed later."),
+          current ? null : field("signin-provider", "id", "Short name", { type: "text", autocomplete: "off", value: shortName || free }, "Part of the address to paste at the provider. It cannot be changed later."),
           folded.map((f) => this.#configField(f, keep(f.key, config[f.key] ?? ""))),
           h(
             "div",

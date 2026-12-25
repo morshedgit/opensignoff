@@ -103,9 +103,11 @@ function glance(html: string, subject: string): Glance {
   if (!g.headline) g.headline = glanceText(subject, 90) || "Untitled page";
   return g;
 }
-// The card, in the design kit's parts. Only the email's own colours are set
-// here: they are a sample of the email, so no theme may change them.
+// The card, in the design kit's parts. Only the page's own colours are set
+// here: they are a sample of the page, so no theme may change them.
 function glanceCard(g: Glance, status: { tone: "" | "good" | "wait" | "bad"; words: string } | null, lines: { label: string; value: string }[]): string {
+  // A page that sets a text colour and no background is read on white.
+  if (!g.bg && (g.fg || g.accent)) g = { ...g, bg: "#fff", fg: g.fg || "#1a1a1a" };
   const paint = g.bg || g.fg ? `<style>.paint{${g.bg ? `background:${g.bg};` : ""}${g.fg ? `color:${g.fg}` : ""}}${g.accent ? `.paint .kit-glance-top{color:${g.accent}}` : ""}</style>` : "";
   const kept = lines.filter((l) => l.value);
   return `${paint}<div class="kit-card"><div class="kit-glance paint">${g.kicker ? `<p class="kit-glance-top">${esc(g.kicker)}</p>` : ""}<p class="kit-glance-title">${esc(g.headline)}</p>${g.pre ? `<p class="kit-glance-text">${esc(g.pre)}</p>` : ""}</div>` +

@@ -317,7 +317,7 @@ describe("builder: contract, validate, preview, request install", () => {
     assert.ok(page >= 0 && page < 3, "the page rule comes before the details");
     // Issue #295: user data appears only inside the app's own screens,
     // through the mounts the contract declares; no menu page for it.
-    assert.match(r.rules[page], /manages the plugin itself[\s\S]*User data appears only inside the app's own screens, through the mounts the contract declares[\s\S]*[\s\S]*ui\.page-form-kind[\s\S]*ui\.page-reads-kind/);
+    assert.match(r.rules[page], /manages the plugin itself[\s\S]*User data appears only inside the app's own screens, through the mounts the contract declares[\s\S]*ui\.page-form-kind[\s\S]*ui\.page-reads-kind/);
   });
 
   test("get_playbook: how to do each kind of work; a daily-work connection has only its own, and no building tools", async () => {
@@ -368,8 +368,31 @@ describe("builder: contract, validate, preview, request install", () => {
     const card = textContent(await inbox.render());
     assert.match(card, /The AI's review: one concern left.*did not see the screens.*Written by the AI that asked.*opensignoff has not checked it.*Works, one thing to know\..*The card says the name twice\.Why it stays: The second is the link\..*Reviewed by: a second agent/);
     assert.doesNotMatch(card, /cannot be shown/);
+    // Hidden characters in the review, or a shape not known, withhold Approve.
+    for (const bad of [{ ...review, summary: "Fi\u202ene." }, { ...review, reviewer: "a\u200bgent" }, { ...review, concerns: [{ ...review.concerns[0], reason: "x\u2066y" }] }]) assert.match(approvalProblems({ ...item, payload: { ...item.payload, review: bad } } as never).join(" "), /The AI's review contains hidden characters/);
+    assert.match(approvalProblems({ ...item, payload: { ...item.payload, review: { summary: 1 } } } as never).join(" "), /review that came with it is not in a known shape/);
     await approveAsPerson(owner, r.approvalId);
     assert.equal((await k.get("/test/plugins/reviewed-one/state")).body.installed.version, "1.0.0");
+    const next = bundle({ name: "reviewed-one", version: "1.1.0" });
+    await fails(c, "request_upgrade", { plugin: "reviewed-one", bundle: next, review: undefined }, "review.required");
+    await fails(c, "request_upgrade", { plugin: "reviewed-one", bundle: next, review }, "review.required");
+    // An update that would be refused gets no hash to review.
+    const same = await ok(c, "validate_plugin", { bundle: b });
+    assert.equal(same.ok, false);
+    assert.equal(same.bundleHash, undefined);
+  });
+
+  test("validate_plugin refuses a design kit that request_install would refuse, and gives no hash for it", async () => {
+    const c = await connect(tokens.owner);
+    const b = bundle({ name: "loose-kit" });
+    b["manifest.json"] = JSON.stringify({ ...JSON.parse(b["manifest.json"]), kit: true });
+    const r = await ok(c, "validate_plugin", { bundle: { ...b, "kit.css": "p{display:none}" } });
+    assert.equal(r.ok, false);
+    assert.equal(r.bundleHash, undefined);
+    assert.match(JSON.stringify(r.errors), /kit\.selector/);
+    const good = await ok(c, "validate_plugin", { bundle: { ...b, "kit.css": ".kit-a{color:red}" } });
+    assert.equal(good.ok, true, JSON.stringify(good.errors));
+    assert.equal(typeof good.bundleHash, "string");
   });
 
   test("the embedded contract text is up to date (run node scripts/gen-contract-text.ts)", () => {

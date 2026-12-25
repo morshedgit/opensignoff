@@ -73,6 +73,16 @@ describe("sign-in providers in the app", () => {
     assert.equal(left.length, 1);
   });
 
+  test("a second provider of one's own starts with a free short name, in its address too", async () => {
+    const used = { id: "sso", label: "Work", config: { kind: "oidc", issuer: "https://id.example.com" }, clientId: "c", trustEmails: false, enabled: true, secretSet: true, linked: 0, callbackUrl: "https://app.example.com/api/signin/sso/callback" };
+    const settings = { passwords: true, providers: [used], presets: [{ id: "custom", label: "Custom", custom: true, trustEmails: false, note: "", config: { kind: "oidc" } }], fields: [], available: true, callbackPattern: "https://app.example.com/api/signin/{id}/callback", strandedIfOff: [] } as unknown as SigninSettings;
+    const view = new SigninViews({ client: { signinSettings: async () => settings } as unknown as KernelClient, onChange: () => {}, leave: () => {}, onSignedIn: () => {} });
+    await byId(await view.settings(owner), "preset-custom")!.on.click!();
+    const page = await view.settings(owner);
+    assert.equal(byId(page, "f-signin-provider-id")!.attrs.value, "sso-2");
+    assert.ok(textContent(byId(page, "callback-address")!).includes("/signin/sso-2/callback"));
+  });
+
   test("Settings, Sign-in: one form from the kernel's fields; the secret is sent once and never shown", async () => {
     const settings: SigninSettings = {
       passwords: true,

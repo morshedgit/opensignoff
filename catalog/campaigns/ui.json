@@ -45,6 +45,13 @@
     },
     {
       "type": "View",
+      "id": "campaign-preview",
+      "title": "The email as people get it",
+      "source": "campaignPreview",
+      "height": 600
+    },
+    {
+      "type": "View",
       "id": "campaign-empty",
       "title": "Getting started",
       "source": "campaignEmpty",

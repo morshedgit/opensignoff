@@ -276,6 +276,11 @@ function glanceCard(g: Glance, status: { tone: "" | "good" | "wait" | "bad"; wor
 }
 // --- end email at a glance --------------------------------------------------
 
+// An approval's preview gets no design kit (another plugin's rules could hide
+// part of what is signed off), so what stands above the email there brings its
+// own few styles. The email is on white, as mail apps show it.
+const ABOVE_STYLE = `<style>html{color-scheme:light;background:Canvas}.above{box-sizing:border-box;padding:var(--os-space-sm) var(--os-space-md);border-bottom:1px solid var(--os-border);background:var(--os-surface);color:var(--os-text);font-family:var(--os-font);font-size:var(--os-size-sm);line-height:1.5;text-align:left}.above p{margin:0}</style>`;
+
 export default {
   actions: {
     async campaignCards(input: { ids: string[] }, ctx: Ctx) {
@@ -493,6 +498,21 @@ export default {
       );
     },
     // The approval card's samples and the campaign's own preview.
+    // The approval's preview: the email alone, as the first person gets it. The
+    // card around it says who it goes to, from whom, and holds the plain text.
+    async campaignPreview(input: { id?: string }, ctx: Ctx) {
+      const c = input.id ? await ctx.env.STORE.get(KIND, input.id) : null;
+      const e = c ? emailOf(c) : null;
+      if (!c || !e || !e.html) return { html: `${ABOVE_STYLE}<div class="above"><p>There is no email to show yet.</p></div>` };
+      const [id] = strList(c.data.audience);
+      const p = id ? await person(ctx, id) : { first_name: "Ann", name: "Ann Lee", email: "ann@example.com" };
+      const first = render(e, p);
+      const bar = `${ABOVE_STYLE}<div class="above"><p><b>${esc(first.subject)}</b></p><p>As ${esc(p.name || p.email || "a reader")} gets it</p></div>`;
+      const open = first.html.match(/<body[^>]*>/i);
+      const at = open && open.index !== undefined ? open.index + open[0].length : 0;
+      const out = first.html.slice(0, at) + bar + first.html.slice(at);
+      return { html: out.length > 200000 ? `${ABOVE_STYLE}<div class="above"><p>This email is too long to preview here. Its text is under Content.</p></div>` : out };
+    },
     async campaignSamples(input: { id?: string }, ctx: Ctx) {
       if (!input.id) return emptyView("Campaign preview", "Open any campaign under Marketing, Campaigns to preview its email.");
       const c = await ctx.env.STORE.get(KIND, input.id);

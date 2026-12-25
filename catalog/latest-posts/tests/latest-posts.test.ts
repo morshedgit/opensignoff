@@ -108,6 +108,20 @@ describe("latest-posts: reading the feed", () => {
     assert.equal((await t.act("feedStatus", {}, t.owner)).error, null);
   });
 
+  test("its page in the menu lists the posts as text, and says why when the feed can't be read", async () => {
+    await t.act("setFeed", { url: "https://example.com/feed.xml" }, t.owner);
+    const shown = (await t.act("postsView", {}, t.owner)).html;
+    assert.match(shown, /<b>Spring &amp;amp; summer<\/b>/);
+    assert.match(shown, /https:\/\/example\.com\/blog\/spring/);
+    assert.doesNotMatch(shown, /<script|javascript:|other-host/);
+    html = true;
+    try {
+      assert.match((await t.act("postsView", {}, t.owner)).html, /kit-note bad.*Check the feed's address/);
+    } finally {
+      html = false;
+    }
+  });
+
   test("Atom and JSON Feed; at most 10 posts", async () => {
     await t.act("setFeed", { url: "https://example.com/atom.xml" }, t.owner);
     assert.deepEqual((await t.act("posts", {}, t.owner)).items, [

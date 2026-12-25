@@ -877,6 +877,11 @@ export function payloadProblems(p: ApprovalPayload): string[] {
       if (p.kind === "plugin_upgrade" && p.rollback !== undefined && !isRollback(p.rollback)) out.push("The rollback details are incomplete.");
       if (!c.report.ok) out.push("The bundle does not pass the contract validator.");
       const hidden = hiddenLines(p.next);
+      // The review stands above the files, so its words are held to the same.
+      if (p.review !== undefined) {
+        if (!isReview(p.review)) out.push("The review that came with it is not in a known shape.");
+        else if ([p.review.reviewer, p.review.summary, ...p.review.concerns.flatMap((c) => [c.concern, c.reason])].some((s) => hiddenChars(s).length)) out.push("The AI's review contains hidden characters. They can hide text or reorder what is displayed.");
+      }
       if (hidden.length) out.push(`${hidden.length} line${hidden.length === 1 ? "" : "s"} of the new files contain hidden characters (marked with ! in the diff).`);
       if (p.kind === "plugin_install" && p.keptData !== undefined) out.push(...keptDataProblems(p.keptData));
       // Issue #349: read while the ticket waits.

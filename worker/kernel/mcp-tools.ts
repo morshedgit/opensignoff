@@ -11,7 +11,7 @@ import manifestSchema from "../../contract/v0/manifest.schema.json" with { type:
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput, InboundRequest, JsonValue } from "../../contract/v0/types.ts";
 import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUND_PATH, INBOUND_TIMEOUT_MS, inboundTarget, jsonWithin, originProblem, parseQuery, REFUSALS as INBOUND_REFUSALS, takeBotFields } from "./inbound.ts";
-import { kitCss, readAppearance } from "./appearance.ts";
+import { kitCss, kitErrors, readAppearance } from "./appearance.ts";
 import { reviewProblem, reviewSchema, type PluginReview } from "./plugin-review.ts";
 import { bundleHash } from "./supervisor.ts";
 import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
@@ -747,14 +747,18 @@ export const MCP_TOOLS: McpTool[] = [
       // fixed colours and fonts in a View (issue #259).
       const warned = [...first.warnings.map((w) => w.message), ...layoutWarnings(bundle)];
       const warnings = warned.length ? { warnings: untrustedData(warned, "plugin") } : {};
-      const hash = first.ok ? { bundleHash: await bundleHash(bundle) } : {};
-      if (!installed) return { ok: first.ok, ...hash, mode: "install", errors: bundleErrors(first.errors), ...warnings };
+      // What request_install and request_upgrade also refuse, so a review is
+      // never of files they would not take: no bundleHash unless ok.
+      const kit = first.ok ? kitErrors(bundle) : [];
+      const hash = async (ok: boolean) => (ok ? { bundleHash: await bundleHash(bundle) } : {});
+      if (!installed) return { ok: first.ok && !kit.length, ...(await hash(first.ok && !kit.length)), mode: "install", errors: bundleErrors([...first.errors, ...kit]), ...warnings };
       const r = validateUpgrade(installed.bundle, bundle);
-      const { ok, errors, warnings: _w, manifest: _m, ...full } = r;
+      const { ok: valid, errors, warnings: _w, manifest: _m, ...full } = r;
+      const ok = valid && !kit.length;
       // Credential names, hosts and removed scopes are an Owner's business
       // (issues #31, #61); needsConsent still says whether anything needs it.
       const report = reportFor(full, ctx.user.role);
-      return { ok, ...hash, mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors(errors), report: untrustedData(report, "plugin"), ...warnings };
+      return { ok, ...(await hash(ok)), mode: "upgrade", installedVersion: ver(installed.version), errors: bundleErrors([...errors, ...kit]), report: untrustedData(report, "plugin"), ...warnings };
     },
   },
   {

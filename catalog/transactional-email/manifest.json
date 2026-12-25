@@ -87,7 +87,7 @@
               "sender",
               "text"
             ],
-            "samples": "samples"
+            "samples": "approval-samples"
           },
           "on": {
             "events": [
@@ -231,7 +231,7 @@
               "sender",
               "text"
             ],
-            "samples": "samples"
+            "samples": "approval-samples"
           },
           "audience": "audience",
           "sender": "sender"
@@ -251,7 +251,7 @@
             "subject"
           ],
           "code": [
-            "audience"
+            "html"
           ],
           "groups": [
             {
@@ -301,9 +301,6 @@
               ],
               "empty": "Nobody yet. Once it is approved, press Send now."
             }
-          ],
-          "code": [
-            "html"
           ]
         },
         "fields": [
@@ -505,6 +502,22 @@
       "name": "samples",
       "kind": "query",
       "title": "Samples",
+      "description": "The email as a few of its people get it, each with their own details.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "approvalSamples",
+      "kind": "query",
+      "title": "Samples for approval",
       "description": "The email as a few of its people get it, each with their own details.",
       "inputSchema": {
         "type": "object",

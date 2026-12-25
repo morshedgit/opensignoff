@@ -151,7 +151,7 @@
               "sender",
               "text"
             ],
-            "samples": "campaign-samples"
+            "samples": "campaign-preview"
           },
           "audience": "audience",
           "sender": "sender"
@@ -530,6 +530,22 @@
       "kind": "query",
       "title": "Samples",
       "description": "The email as the first recipients get it.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "campaignPreview",
+      "kind": "query",
+      "title": "Preview for approval",
+      "description": "The email alone, as the first recipient gets it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

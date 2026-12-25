@@ -14,7 +14,7 @@
 // no switch for it, so a deployed app can't have it by accident.
 //
 // Saving a file installs the plugin again and takes new pictures.
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,12 +28,23 @@ import { api, setBusiness, type Session } from "./kit.ts";
 import { readPluginBundle } from "./plugin-bundle.ts";
 
 const args = process.argv.slice(2);
-const opt = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1] : undefined);
+const fail = (s: string): never => {
+  console.error(s);
+  process.exit(1);
+};
+const opt = (n: string) => {
+  if (!args.includes(n)) return undefined;
+  const v = args[args.indexOf(n) + 1];
+  return v === undefined || v.startsWith("--") ? fail(`${n} needs a value.`) : v;
+};
 const all = args.includes("--all");
 const catalog = join(import.meta.dirname, "..", "catalog");
 const folder = all ? join(catalog, "campaigns") : resolve(args[0]?.startsWith("--") ? "." : (args[0] ?? "."));
 const port = Number(opt("--port") ?? 4100);
+if (!Number.isInteger(port) || port < 1 || port > 65535) fail("--port is a number from 1 to 65535.");
+const here = `http://127.0.0.1:${port}`;
 const shots = opt("--shots") ? resolve(opt("--shots")!) : null;
+if (!existsSync(join(folder, "manifest.json"))) fail(`${folder} is not a plugin's folder: it has no manifest.json.`);
 const t0 = Date.now();
 const say = (s: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${s}`);
 const read = (dir: string): Bundle => {
@@ -45,6 +56,16 @@ const manifest = (b: Bundle) => JSON.parse(b["manifest.json"]);
 
 // ---- the core, with three made-up people
 const k = await startKernel({ fakeCore: false });
+let browser: any = null;
+let closing = false;
+async function close() {
+  if (closing) return;
+  closing = true;
+  await Promise.allSettled([browser?.close(), k.stop()]);
+  process.exit(0);
+}
+process.on("SIGINT", close);
+process.on("SIGTERM", close);
 const A = api(k);
 const people: Record<string, Session> = {};
 people.owner = await A.setup("owner@example.test");
@@ -52,7 +73,6 @@ people.marketer = await A.addUser(people.owner, "marketer", "marketer@example.te
 people.staff = await A.addUser(people.owner, "staff", "staff@example.test");
 await setBusiness(A, people.owner);
 const NAMES = ["Ann Lee", "Ben Okafor", "Carla Mendes", "Dev Patel", "Ella Novak", "Finn Larsen", "Grace Kim", "Hugo Martin"];
-
 
 async function approve(id: string) {
   const one = await A.get(`/approvals/${id}`, people.owner);
@@ -114,7 +134,7 @@ async function examples(dir: string) {
   // "@<plugin>.<kind>" stands for the id of the first example of that kind.
   const first = async (kind: string) => (await asClient.listThings(kind as never) as unknown as { things: { id: string; createdAt?: string }[] }).things.at(-1)?.id ?? "";
   const link = async (v: unknown): Promise<unknown> => {
-    if (typeof v === "string" && /^@[a-z-]+\.[a-zA-Z]+$/.test(v)) return first(v.slice(1));
+    if (typeof v === "string" && /^@[a-z0-9-]+\.[a-zA-Z0-9]+$/.test(v)) return first(v.slice(1));
     if (Array.isArray(v)) return Promise.all(v.map(link));
     if (v && typeof v === "object") return Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await link(x)] as const)));
     return v;
@@ -165,40 +185,46 @@ async function load() {
   await put(b, installed !== null);
   if (!installed) {
     await examples(folder);
-    if (all) for (const d of readdirSync(catalog).sort()) if (!(await asClient.listPlugins()).some((p) => p.name === d) && d !== "dark-look") await add(join(catalog, d));
+    if (all) for (const d of readdirSync(catalog).sort()) if (existsSync(join(catalog, d, "manifest.json")) && !(await asClient.listPlugins()).some((p) => p.name === d) && d !== "dark-look") await add(join(catalog, d));
   }
   installed = b;
   const screens: string[] = all ? ["#/", "#/activity", "#/approvals", "#/contacts", "#/contacts/suppressed", "#/media", "#/plugins", "#/settings/appearance", "#/settings/signin"] : [];
   for (const p of all ? (await asClient.listPlugins()).map((x) => x.name) : [m.name as string]) screens.push(...(await screensOf(p)));
   state = { ok: true, build, errors: [], screens, pictures: [] };
   say(`build ${build} installed`);
-  await pictures();
+  // The plugin is installed whatever becomes of its pictures.
+  await pictures().catch((e) => closing || say(`no pictures: ${e}`));
 }
 
 // ---- pictures, when asked for and a browser is here
-let browser: any = null;
+const PICTURE = /^\d{2,}-.+-(computer|phone|dark)\.png$/;
 async function pictures() {
   if (!shots) return;
   if (!browser) {
     const { chromium } = await import(process.env.PLAYWRIGHT ?? "playwright");
     browser = await chromium.launch();
   }
-  rmSync(shots, { recursive: true, force: true });
   mkdirSync(shots, { recursive: true });
+  // Only pictures an earlier run took: the folder may hold other things.
+  for (const f of readdirSync(shots)) if (PICTURE.test(f)) rmSync(join(shots, f));
   const problems: { screen: string; look: string; wrong: string[] }[] = [];
   const looks = [["computer", 1280, "light"], ["phone", 390, "light"], ["dark", 1280, "dark"]] as const;
   const jobs = state.screens.flatMap((s, i) => looks.map(([look, width, scheme]) => async () => {
     const page = await browser.newPage({ viewport: { width, height: 800 }, colorScheme: scheme });
     const wrong: string[] = [];
-    page.on("pageerror", (e: Error) => wrong.push(e.message));
-    await page.goto(`http://localhost:${port}/${s}`);
-    await page.waitForLoadState("networkidle");
-    // Too wide for the window: the page itself scrolls sideways.
-    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    if (over > 1) wrong.push(`${over}px wider than the window`);
-    const file = join(shots, `${String(i + 1).padStart(2, "0")}-${s.replace(/^#\//, "").replace(/[^a-z0-9.]+/gi, "-").replace(/-[0-9a-f-]{30,}$/, "-one") || "home"}-${look}.png`);
-    await page.screenshot({ path: file, fullPage: true });
-    await page.close();
+    let file = "";
+    try {
+      page.on("pageerror", (e: Error) => wrong.push(e.message));
+      await page.goto(`${here}/${s}`);
+      await page.waitForLoadState("networkidle");
+      // Too wide for the window: the page itself scrolls sideways.
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (over > 1) wrong.push(`${over}px wider than the window`);
+      file = join(shots, `${String(i + 1).padStart(2, "0")}-${s.replace(/^#\//, "").replace(/[^a-z0-9.]+/gi, "-").replace(/-[0-9a-f-]{30,}$/, "-one") || "home"}-${look}.png`);
+      await page.screenshot({ path: file, fullPage: true });
+    } finally {
+      await page.close().catch(() => undefined);
+    }
     if (wrong.length) problems.push({ screen: s, look, wrong });
     return file;
   }));
@@ -211,12 +237,24 @@ async function pictures() {
 
 // ---- the proxy: signs every request in. ?as=marketer or ?as=staff changes who.
 let who = "owner";
-createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", `http://localhost:${port}`);
+createServer((req, res) => {
+  // An aborted request, or a core that is stopping, ends only that request.
+  answer(req, res).catch((e) => {
+    if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
+    res.end(`The test copy could not answer: ${e instanceof Error ? e.message : String(e)}`);
+  });
+})
+  .on("error", (e) => {
+    say(`cannot listen on port ${port}: ${e.message}`);
+    void close();
+  })
+  .listen(port, "127.0.0.1");
+async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const url = new URL(req.url ?? "/", here);
   if (url.pathname === "/sandbox") return void res.end(JSON.stringify({ ...state, as: who }, null, 1));
   if (url.pathname.startsWith("/test")) return void res.writeHead(404).end();
   const as = url.searchParams.get("as");
-  if (as && people[as]) who = as;
+  if (as && Object.hasOwn(people, as)) who = as;
   const body: Buffer[] = [];
   for await (const c of req) body.push(c as Buffer);
   const h = new Headers();
@@ -228,16 +266,18 @@ createServer(async (req, res) => {
   r.headers.forEach((v, n) => { if (!["content-encoding", "content-length", "transfer-encoding", "set-cookie", "strict-transport-security"].includes(n)) out[n] = v; });
   res.writeHead(r.status, out);
   res.end(Buffer.from(await r.arrayBuffer()));
-}).listen(port, "127.0.0.1");
+}
 
 await load().catch((e) => { state = { ...state, ok: false, errors: [String(e)] }; say(`failed: ${e}`); });
-say(`open http://localhost:${port}  (state: http://localhost:${port}/sandbox)`);
+say(`open ${here}  (state: ${here}/sandbox)`);
 
 // Looks for changes itself: editors often replace a file, which a file
 // watcher then loses.
-const stamp = () => JSON.stringify([...readdirSync(folder, { recursive: true, withFileTypes: true })].filter((e) => e.isFile() && !e.name.startsWith(".")).map((e) => { const s = statSync(join(e.parentPath, e.name), { throwIfNoEntry: false }); return [e.parentPath, e.name, s?.mtimeMs, s?.size]; }));
+const files = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name.startsWith(".") || e.name === "node_modules" || join(dir, e.name) === shots ? [] : e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+const stamp = () => JSON.stringify(files(folder).map((f) => { const s = statSync(f, { throwIfNoEntry: false }); return [f, s?.mtimeMs, s?.size]; }));
 let last = stamp();
-for (;;) {
+while (!closing) {
   await new Promise((r) => setTimeout(r, 300));
   const next = stamp();
   if (next === last) continue;

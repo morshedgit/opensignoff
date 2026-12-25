@@ -21,7 +21,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
-import { AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kindWithLayout, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
+import { type Appearance, AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kindWithLayout, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { appOrigin, errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
@@ -1601,8 +1601,12 @@ function thingError(err: unknown): Response {
 route("GET", "/kinds", ANY_ROLE, async (c) => {
   // Issue #259: the active layout may show a kind's list as a board or cards.
   const [kinds, a] = await Promise.all([allKinds(c.env), readAppearance(c.env)]);
-  return c.json({ kinds: kinds.map((k) => kindWithLayout(kindView(k), a.layout?.layout ?? null)) });
+  return c.json({ kinds: kinds.map((k) => kindWithLayout(kindView({ ...k, build: cardsBuild(k, a) }), a.layout?.layout ?? null)) });
 });
+
+// What a kind's kept cards are from: the plugin's install and the design kit in
+// use, so the app asks again when either changes.
+const cardsBuild = (k: { build: string }, a: Appearance) => (a.kit ? `${k.build} ${a.kit.plugin}@${a.kit.version}` : k.build);
 
 // A kind's cards (list.card, issue #301, docs/store.md section 10): the
 // plugin's card action run once for up to 50 things with { ids }, as the
@@ -1629,14 +1633,16 @@ route("POST", "/kinds/:kind/cards", ANY_ROLE, async (c) => {
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > CARD_IDS_MAX || !ids.every((id) => typeof id === "string" && THING_ID.test(id)) || new Set(ids).size !== ids.length) {
     return apiError(400, "input.invalid", `Send ids: 1 to ${CARD_IDS_MAX} different thing ids.`);
   }
+  const look = await readAppearance(c.env);
+  const build = cardsBuild(kind, look);
   const user = c.get("user");
   let r;
   try {
     r = await plugins(c.env, kind.owner).callAction(kind.list.card, { ids }, { origin: "ui", actor: { userId: user.id, role: user.role } }, null, null, true);
   } catch (err) {
-    return c.json({ build: kind.build, cards: {}, refused: {}, error: `The cards could not be drawn: ${err instanceof Error ? err.message : String(err)}` });
+    return c.json({ build, cards: {}, refused: {}, error: `The cards could not be drawn: ${err instanceof Error ? err.message : String(err)}` });
   }
-  if (!r.ok) return c.json({ build: kind.build, cards: {}, refused: {}, error: actionRefusal(r).message });
+  if (!r.ok) return c.json({ build, cards: {}, refused: {}, error: actionRefusal(r).message });
   const given = r.result && typeof r.result === "object" ? (r.result as { cards?: unknown }).cards : undefined;
   const byId = given && typeof given === "object" && !Array.isArray(given) ? (given as Record<string, unknown>) : {};
   const cards: Record<string, { nodes: CardNode[]; css: string }> = {};
@@ -1648,7 +1654,7 @@ route("POST", "/kinds/:kind/cards", ANY_ROLE, async (c) => {
     if (checked.ok) cards[id] = { nodes: checked.nodes, css: checked.css };
     else refused[id] = checked.problems.slice(0, 3).map((p) => `${p.where}: ${p.message}`).join(" ");
   }
-  return c.json({ build: kind.build, kit: await kitCss(c.env, await readAppearance(c.env)), cards, refused });
+  return c.json({ build, kit: await kitCss(c.env, look), cards, refused });
 });
 
 route("GET", "/store/:kind", ANY_ROLE, async (c) => {

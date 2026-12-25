@@ -279,6 +279,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       base: stubBase(manifest),
       bindings: new Map(),
       page: { name: row.name, version: row.version, displayName: (manifest as { displayName?: string }).displayName ?? row.name, scopes: manifest.scopes, icon: bundleIcon(bundle)?.contentType ?? null, ui: JSON.parse(bundle["ui.json"]) },
+      kit: manifest.kit === true ? (bundle[KIT_FILE] ?? null) : null,
     };
     return this.#loaded;
   }
@@ -996,10 +997,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
 
   // A design kit's stylesheet, or null.
   kitCss(): string | null {
-    const loaded = this.#current();
-    if (!loaded || loaded.manifest.kit !== true) return null;
-    const css = (JSON.parse(this.#row()!.bundle) as Bundle)[KIT_FILE];
-    return typeof css === "string" ? css : null;
+    return this.#current()?.kit ?? null;
   }
 
   // Issue #296: one call from an experience frame, as the signed-in person.
@@ -1220,7 +1218,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 }
 
-type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<boolean, Record<string, string[]>>; page: PluginPage };
+type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<boolean, Record<string, string[]>>; page: PluginPage; kit: string | null };
 
 // What the app needs to draw a plugin's pages, from the cached version.
 export type PluginPage = { name: string; version: string; displayName: string; scopes: string[]; icon: string | null; ui: unknown };

@@ -10,7 +10,7 @@
    node scripts/sandbox.ts <your plugin's folder> --shots shots
    ```
 
-   It installs your plugin with the plugins it needs. Each time you save a file it installs it again and takes new pictures: computer, phone and dark. Errors are at `http://localhost:4100/sandbox`. Put example items in `tests/examples.json`, with one very long name. Look at every picture and fix what you see before you go on.
+   It installs your plugin with the plugins it needs. Each time you save a file it installs it again and takes new pictures: computer, phone and dark. Errors are at `http://127.0.0.1:4100/sandbox`. Put example items in `tests/examples.json`, with one very long name. Look at every picture and fix what you see before you go on.
 
    If you can't run commands, use `validate_plugin` and `preview_plugin`. They check that it works, not how it looks. Say so in the review.
 4. **Get it reviewed by someone who did not build it.** Start a second agent with `get_playbook` `review-a-plugin`, the plugin's files and the pictures. If you can't start one, do the review yourself in a fresh pass and say that you did.
