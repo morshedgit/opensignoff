@@ -286,6 +286,11 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   }
   if (t?.numbers) vars["--os-numbers"] = t.numbers === "tabular" ? "tabular-nums" : "normal";
   if (t?.radiusSmall) vars["--os-radius-small"] = t.radiusSmall;
+  // What a design kit needs always set: the corners of a button or an input
+  // and of a tag (a status), and the border of an input or a button.
+  vars["--os-radius-field"] = t?.radiusSmall ?? "calc(var(--os-radius) * 0.65)";
+  vars["--os-radius-tag"] = t?.radiusSmall ?? "calc(var(--os-radius) * 0.43)";
+  vars["--os-border-field"] = t?.colors[mode].borderStrong ? vars["--os-border-strong"] : vars["--os-border"];
   const fonts = { ...d.fonts, ...(t?.fonts ?? {}) };
   vars["--os-font"] = fonts.body;
   vars["--os-font-heading"] = t?.fonts?.heading ?? t?.fonts?.body ?? d.fonts.heading;

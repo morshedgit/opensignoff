@@ -65,6 +65,7 @@ import { SendingView } from "./sending-view.ts";
 import { BackupsView } from "./backups-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
+import { topKind } from "./kinds.ts";
 import { findAll, h, textContent, type VElement, type VNode } from "./vdom.ts";
 import { Experiences, type ExperienceHost, type Timers, type ViewMemory } from "./experience.ts";
 import { cachedClient, ClientCache } from "./cache.ts";
@@ -89,6 +90,7 @@ export type Route =
   | { kind: "sending" }
   | { kind: "backups" }
   | { kind: "appearance" }
+  | { kind: "components" }
   | { kind: "signin-settings" }
   | { kind: "profile"; note?: string }
   | { kind: "authorize"; handle: string }
@@ -134,6 +136,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
   if (parts[0] === "settings" && parts[1] === "backups" && parts.length === 2) return { kind: "backups" };
   if (parts[0] === "settings" && parts[1] === "appearance" && parts.length === 2) return { kind: "appearance" };
+  if (parts[0] === "settings" && parts[1] === "appearance" && parts[2] === "components" && parts.length === 3) return { kind: "components" };
   if (parts[0] === "settings" && parts[1] === "signin" && parts.length === 2) return { kind: "signin-settings" };
   if (parts[0] === "sign-in" && parts.length === 2 && Object.hasOwn(SIGNIN_NOTES, parts[1])) return { kind: "sign-in", reason: parts[1] };
   if (parts[0] === "profile" && parts.length === 2 && Object.hasOwn(PROFILE_NOTES, parts[1])) return { kind: "profile", note: parts[1] };
@@ -175,6 +178,8 @@ function hashOf(route: Route): string {
       return "#/settings/backups";
     case "appearance":
       return "#/settings/appearance";
+    case "components":
+      return "#/settings/appearance/components";
     case "signin-settings":
       return "#/settings/signin";
     case "profile":
@@ -232,6 +237,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, own: readonly 
     return item ? [...at, item] : at;
   };
   switch (route.kind) {
+    case "components":
+      return [...inArea("#/settings/appearance", "Settings").map((c) => (c.label === "Appearance" ? { ...c, href: "#/settings/appearance" } : c)), { label: "Components" }];
     case "home":
       return [{ label: "Home" }];
     case "approvals":
@@ -272,9 +279,11 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, own: readonly 
     }
     case "store": {
       const k = nav.kinds.find((x) => x.name === route.thingKind);
-      const area = menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(route.thingKind)));
+      const area = menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(k ? topKind(nav.kinds, k).name : route.thingKind)));
       const list: Crumb = { label: k ? one(k.plural) : "List", href: route.id ? storeHref(route.thingKind) : undefined };
-      return [...(area ? [{ label: one(area.label) }] : []), list, ...(route.id ? tail([{ label: heading() }]) : [])];
+      const top = k && topKind(nav.kinds, k);
+      const above: Crumb[] = top && top !== k ? [{ label: one(top.plural), href: storeHref(top.name) }] : [];
+      return [...(area ? [{ label: one(area.label) }] : []), ...above, list, ...(route.id ? tail([{ label: heading() }]) : [])];
     }
     case "profile":
       return [{ label: "Profile" }];
@@ -504,7 +513,8 @@ export class Shell {
   // cover image; a kind outside the areas gets a generic one.
   #kindIcon(kind: string): string {
     const nav = this.#nav?.data ?? EMPTY_NAV;
-    return menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(kind)))?.icon ?? "layers";
+    const k = nav.kinds.find((x) => x.name === kind);
+    return menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(k ? topKind(nav.kinds, k).name : kind)))?.icon ?? "layers";
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.
@@ -608,7 +618,7 @@ export class Shell {
     this.#nav = { data: await loadNavData(this.#client) };
     const appearance = this.#nav?.data.appearance;
     if (appearance) {
-      const key = appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : "";
+      const key = `${appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : ""} ${appearance.kit?.app ? `${appearance.kit.plugin}@${appearance.kit.version}` : ""}`;
       if (this.#themeKey !== undefined && key !== this.#themeKey) this.#themeChanged();
       this.#themeKey = key;
     }
@@ -620,7 +630,9 @@ export class Shell {
     this.#framing = this.#refreshFrame(me.id);
     const page = await this.#page(route, me);
     const summary = this.#summaryNow;
-    const current = hashOf(route);
+    // A list that is a tab of another one's marks that one in the menu.
+    const under = route.kind === "store" && !route.id ? nav.kinds.find((k) => k.name === route.thingKind) : undefined;
+    const current = under ? storeHref(topKind(nav.kinds, under).name) : hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting: this.#waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
     const framed = frameTables(page);
     return h(
@@ -752,6 +764,8 @@ export class Shell {
         return this.#backups.render(me);
       case "appearance":
         return this.#appearance.render(me);
+      case "components":
+        return this.#appearance.components();
       case "store": {
         const kindInfo = (this.#nav?.data ?? EMPTY_NAV).kinds.find((x) => x.name === route.thingKind);
         const defaultPanel = kindInfo?.detail?.panel ? `${kindInfo.owner}/${kindInfo.detail.panel}` : undefined;
@@ -804,7 +818,7 @@ export class Shell {
       { group: "Go to", label: "Activity", href: "#/activity" },
     ];
     for (const area of menuSections(nav, layoutOf(nav))) for (const e of area.entries) items.push({ group: "Go to", label: one(e.label), hint: one(area.label), href: e.href });
-    for (const k of nav.kinds.filter((x) => !x.menu)) items.push({ group: "Go to", label: one(k.plural), href: storeHref(k.name) });
+    for (const k of nav.kinds.filter((x) => !x.menu || topKind(nav.kinds, x) !== x)) items.push({ group: "Go to", label: one(k.plural), href: storeHref(k.name) });
     for (const area of ownAreas(me, nav)) for (const e of area.entries) items.push({ group: "Go to", label: one(e.label), hint: area.label, href: e.href });
     for (const p of nav.plugins ?? []) items.push({ group: "Go to", label: one(p.displayName), hint: "Plugin", href: `#/plugins/${p.name}` });
     for (const f of nav.forms ?? []) items.push({ group: "Actions", label: one(f.label), hint: `${one(f.page)}, ${one(f.pluginName)}`, href: f.href });

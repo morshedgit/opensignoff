@@ -20,7 +20,7 @@ The core's own pages follow the same rules. What most people never need sits in 
 | Layer | What it is | Who owns it |
 | --- | --- | --- |
 | Tokens | Colours, fonts, spacing and corners (`--os-*`) | The theme (a plugin) |
-| Design kit | Ready-made parts built from tokens: a card, a status, facts, an empty screen | A plugin with `"kit": true` and a `kit.css` |
-| Screens | What a plugin shows, made of kit parts and its own drawing | Each plugin |
+| Design kit | Ready-made parts built from tokens: a card, a button, a status, facts, an empty screen | A plugin with `"kit": "app"`, a `kit.css` and a `parts.json` |
+| Screens | Kit parts and, in a plugin, its own drawing | The core for its own, each plugin for its own |
 
-The core passes the tokens and the active kit to every plugin card and View. It does not know what is in them.
+The core passes the tokens and the active kit to every plugin card and View, and draws its own screens with the same parts. There it takes only how a part looks, so a kit can't hide or move anything. See them all in Settings, Appearance, Components.

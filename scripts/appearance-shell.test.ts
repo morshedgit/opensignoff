@@ -366,10 +366,12 @@ describe("the app's stylesheet", () => {
     assert.match(css, /\.ni, \.gh \{[^}]*min-height: var\(--os-row-menu\)/);
     assert.match(css, /button, a\.button \{[^}]*min-height: var\(--os-row-button\)/);
     assert.match(css, /input, select, textarea \{[^}]*min-height: var\(--os-row-input\)/);
-    assert.match(css, /\.table-card th, \.table-card td \{[^}]*padding: calc\(var\(--os-cell-pad\) \+ 2px\) 16px/);
+    const parts = readFileSync(new URL("../src/styles/parts.css", import.meta.url), "utf8");
+    assert.match(parts, /\.kit-table th, \.kit-table td \{[^}]*padding: calc\(var\(--os-cell-pad\) \+ 2px\) 16px/);
     assert.match(css, /\.col \{[^}]*background: var\(--canvas-bg, var\(--os-canvas\)\)/);
     assert.match(css, /body \{[^}]*letter-spacing: var\(--os-tracking-body, -0\.006em\); font-variant-numeric: var\(--os-numbers, normal\);/);
-    assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 6px\)/);
+    assert.match(parts, /\.kit-status \{[^}]*border-radius: var\(--os-radius-tag\)/);
+    assert.match(css, /--os-radius-tag: var\(--os-radius-small, /);
   });
 
   test("an update that adds a website an Owner names says so as a new permission", () => {

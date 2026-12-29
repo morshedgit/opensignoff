@@ -784,6 +784,8 @@ const PROPERTIES = new Set([
   "object-fit", "object-position", "list-style", "list-style-type", "list-style-position", "table-layout",
   "position", "top", "right", "bottom", "left", "inset", "z-index",
   "-webkit-line-clamp", "-webkit-box-orient", "line-clamp",
+  // Only an empty one: a ::before drawn as a mark, never words of its own.
+  "content",
 ]);
 // A rule that styles the card's host (`:host`, alone or in a compound) may
 // only set these: how the box looks, never where it sits or how big it is.
@@ -811,6 +813,7 @@ function checkValue(prop: string, toks: Tok[], ctx: CssCtx, at: number): void {
   const { problems, where } = ctx;
   const sig = toks.filter(significant);
   if (!sig.length) return problems.add("css.declaration", `${prop} needs a value.`, where(at));
+  if (prop === "content" && !(sig.length === 1 && sig[0].t === "string" && sig[0].v === "")) return problems.add("css.content", 'content may only be "" in a card: words belong in its HTML.', where(at));
   let depth = 0;
   for (let k = 0; k < sig.length; k++) {
     const tk = sig[k];

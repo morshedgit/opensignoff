@@ -37,6 +37,7 @@ The admin app is the web UI for the Owner and the team. It shows the kernel's ow
 | `#/settings/business` | Owner: the business name and address every email's footer shows, and the email sender |
 | `#/settings/sending` | Owner and Marketer: messages per day and tracking; the other limits and who changed what are folded (Owners edit) |
 | `#/settings/appearance` | Light or dark for this browser, and the theme and layout when a plugin has one; picking saves. The design kit is folded, for a developer (section 3e) |
+| `#/settings/appearance/components` | Every part the app is made of, in light and dark, each with its name (docs/kernel.md section 26) |
 | `#/settings/plugin/<name>/<page>` | Owner and Marketer: a plugin's page with `settings: true`, an entry of the menu's Settings area named for the plugin (issue #287). Staff see that Settings are for Owners and Marketers; the page stays a tab on the plugin's own screen for everyone |
 | `#/team`, `#/tokens` | Owner: workspace users and invites; AI apps, the MCP tokens and OAuth sign-ins (section 3a) |
 | `#/settings/backups` | Owner: backups (docs/kernel.md section 34). Until they run, three steps: the key (shown once; one that arrives after the Owner left the page is dropped), the place (approved once) and Back up every night, which uses the browser's time zone. After that the last good backup, a missed run and the monthly check, Back up now, and one line per step. Folded: the exact schedule and how many to keep, the history (open while a run goes or when it needs attention) and Restore |

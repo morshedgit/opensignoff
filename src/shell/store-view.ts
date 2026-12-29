@@ -21,6 +21,7 @@ import { coverNode, metaChips, peopleNode, placeholder, refsOr, thumb } from "./
 import { reveal } from "./visible.ts";
 import { refusal } from "./plugin-view.ts";
 import { pluginLabel } from "./names.ts";
+import { kindTabs } from "./kinds.ts";
 
 export type StoreOptions = {
   client: KernelClient;
@@ -226,8 +227,11 @@ export class StoreView {
   async list(me: WorkspaceUser, kindName: string): Promise<VNode> {
     const gen = ++this.#gen;
     let kind: KindInfo | undefined;
+    let tabs: readonly KindInfo[] = [];
     try {
-      kind = (await this.#o.client.listKinds()).find((k) => k.name === kindName);
+      const kinds = await this.#o.client.listKinds();
+      kind = kinds.find((k) => k.name === kindName);
+      tabs = kindTabs(kinds, kindName);
     } catch (err) {
       return h("section", { class: "store" }, h("h1", {}, "This list"), errorBox("Could not load the list.", errorMessages(err)));
     }
@@ -239,6 +243,7 @@ export class StoreView {
       "section",
       { class: "store" },
       this.#header(one(k.plural), mayWrite(me) ? h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`) : null),
+      tabs.length ? h("nav", { class: "tabs", id: "store-kinds", "aria-label": one(tabs[0].plural) }, tabs.map((t) => h("a", { href: storeHref(t.name), class: t === kind ? "tab active" : "tab", "aria-current": t === kind ? "page" : null }, one(t.plural)))) : null,
       // Issue #289: the kind's stat cards, above its list.
       k.stats?.length ? await this.#later(gen, this.#statsBusy(k), () => this.#kindStats(k)) : null,
       await this.#later(gen, h("div", { id: "store-body", "aria-busy": "true" }, h("p", { class: "muted" }, "Loading…")), () => this.#listBody(gen, me, k)),

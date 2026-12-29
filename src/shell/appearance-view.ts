@@ -87,7 +87,7 @@ export class AppearanceView {
             "select",
             { id: `f-${name}`, name: "plugin", disabled: me.role !== "owner" },
             { input: (plugin) => void this.#save(name, { plugin }) },
-            h("option", { value: "", selected: !active }, name === "kit" ? "None" : "The app's own"),
+            h("option", { value: "", selected: !active }, "The app's own"),
             choices.map((p) => h("option", { value: p.name, selected: active?.plugin === p.name }, one(p.displayName))),
           ),
           h("small", { class: "muted" }, help),
@@ -125,7 +125,27 @@ export class AppearanceView {
         me.role !== "owner" && (a.themes.length || a.layouts.length) ? h("p", { class: "muted" }, "Only an Owner can change the theme and the layout.") : null,
       ),
       a.themes.length ? null : h("p", { class: "muted", id: "no-themes" }, "Want another look? Install a theme from the ", h("a", { href: "#/catalog" }, "Catalog"), "."),
-      a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts plugins draw their cards and pages with.", a.kit ?? null, a.kits)) : null,
+      h("p", {}, h("a", { href: "#/settings/appearance/components", id: "see-components" }, "See the components"), " the app is made of."),
+      a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts the screens are made of: cards, buttons, status.", a.kit ?? null, a.kits)) : null,
+    );
+  }
+
+  // Every part of the design kit in use, in light and dark: what a designer
+  // names when asking for a change.
+  async components(): Promise<VNode> {
+    let kit: AppearanceInfo["kit"] = null;
+    try {
+      kit = (await this.#o.client.getAppearance()).kit ?? null;
+    } catch {
+      // The page says whose kit it is only when that is known.
+    }
+    return h(
+      "section",
+      { class: "account", id: "components" },
+      h("h1", {}, "Components"),
+      h("p", { class: "muted" }, "The parts the app is made of, in your theme. Ask your AI app to change one by its name."),
+      kit ? h("p", { class: "muted small", id: "components-kit" }, "In use: ", one(kit.displayName), kit.app ? "." : ", for what plugins draw. The app's own screens keep their own.") : null,
+      previewFrame("/api/kit/sample", "The components in light and dark", "kit-sample"),
     );
   }
 
@@ -140,7 +160,7 @@ export class AppearanceView {
     const plugin = typeof v.plugin === "string" && v.plugin !== "" ? v.plugin : null;
     try {
       await this.#o.client.setAppearance(slot, plugin);
-      this.#status = { kind: "ok", messages: [plugin ? `The ${slot === "kit" ? "design kit" : slot} of ${plugin} is in use.` : slot === "kit" ? "No design kit is in use." : `The app's own ${slot} is in use.`] };
+      this.#status = { kind: "ok", messages: [plugin ? `The ${slot === "kit" ? "design kit" : slot} of ${plugin} is in use.` : slot === "kit" ? "The app's own design kit is in use." : `The app's own ${slot} is in use.`] };
     } catch (err) {
       this.#status = { kind: "error", messages: errorMessages(err) };
     }
@@ -209,13 +229,13 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
       ),
     );
   }
-  if (m?.kit === true)
+  if (m?.kit !== undefined)
     out.push(
       h(
         "section",
         { class: "consent", id: "bundle-kit" },
-        h("h3", {}, "Design kit: how plugins draw their parts"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} It styles the cards and previews of every plugin that uses its parts. It never reaches the app's own screens or the previews you approve here.`),
+        h("h3", {}, m.kit === "app" ? "Design kit: how the app's parts look" : "Design kit: how plugins draw their parts"),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} ${m.kit === "app" ? "It styles every screen: cards, buttons, status and the like, here too. It can change how they look, never hide or move them." : "It styles the cards and previews of every plugin that uses its parts, never the app's own screens."} The emails and pages you approve here stay as they are.`),
       ),
     );
   const l = m?.layout;

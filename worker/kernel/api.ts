@@ -21,7 +21,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
-import { type Appearance, AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kindWithLayout, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
+import { type Appearance, AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kitSample, kindWithLayout, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { appOrigin, errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
@@ -865,7 +865,8 @@ route("POST", "/plugins/:name/experiences/:id/failed", ANY_ROLE, async (c) => {
 
 // Public: the sign-in page follows the theme too. Only design values.
 route("GET", "/theme.css", "public", async (c) => {
-  const css = appStylesheet((await readAppearance(c.env)).theme?.theme ?? null);
+  const a = await readAppearance(c.env);
+  const css = appStylesheet(a.theme?.theme ?? null, a.kit?.app ? await kitCss(c.env, a) : "");
   return new Response(css, { headers: { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "public, max-age=60" } });
 });
 
@@ -899,6 +900,8 @@ route("POST", "/appearance", OWNER, async (c) => {
 // in light and dark, written by the kernel from values the validator
 // passed. `t` is the theme as base64url JSON (the install card sends the
 // one in the bundle it shows).
+route("GET", "/kit/sample", ANY_ROLE, async (c) => sealedFrame(await kitSample(c.env, await readAppearance(c.env)), THEME_SAMPLE_CSP));
+
 route("GET", "/theme/sample", ANY_ROLE, (c) => {
   let theme: ThemeDecl | null = null;
   try {

@@ -2523,7 +2523,7 @@ function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string, 
       ),
     );
   }
-  if (menu) parts.push(h("li", {}, "In the menu under ", h("strong", {}, one(menu.section)), typeof menu.order === "number" ? ` (order ${menu.order})` : ""));
+  if (menu) parts.push(h("li", {}, "In the menu under ", h("strong", {}, one(menu.section)), isStr(menu.under) ? [", as a tab of ", h("code", {}, one(menu.under))] : typeof menu.order === "number" ? ` (order ${menu.order})` : ""));
   if (list) {
     const cols = names(list.columns);
     if (cols.length) parts.push(h("li", {}, "Its list shows the fields ", cols.map((c, i) => [i ? ", " : "", h("code", {}, one(c))])));

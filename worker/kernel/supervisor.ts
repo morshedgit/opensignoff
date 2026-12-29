@@ -8,7 +8,7 @@ import { PLUGIN_LIMITS } from "./plugin-limits.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { ApprovalStatus } from "../../contract/v0/types.ts";
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
-import { bindingsFor, effectiveScopes, experienceFile, KIT_FILE, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
+import { bindingsFor, effectiveScopes, experienceFile, KIT_FILE, KIT_PARTS_FILE, migrationFiles, roleMayRun, validateBundle, validateUpgrade, type Bundle, type ExperienceDecl, type Manifest, type UpgradeReport } from "../../contract/v0/validate.ts";
 import { CallWindow, channelRefusal, EXPERIENCE_OPS, fileSaveRefusal, readOnlyBindings, type ChannelCall } from "./experience.ts";
 import { contactInputOf, saveContactByUser } from "./contact-save.ts";
 import { AddressKept, ContactUnknown } from "./crm.ts";
@@ -279,7 +279,7 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
       base: stubBase(manifest),
       bindings: new Map(),
       page: { name: row.name, version: row.version, displayName: (manifest as { displayName?: string }).displayName ?? row.name, scopes: manifest.scopes, icon: bundleIcon(bundle)?.contentType ?? null, ui: JSON.parse(bundle["ui.json"]) },
-      kit: manifest.kit === true ? (bundle[KIT_FILE] ?? null) : null,
+      kit: manifest.kit !== undefined && typeof bundle[KIT_FILE] === "string" ? { css: bundle[KIT_FILE], parts: bundle[KIT_PARTS_FILE] ?? null } : null,
     };
     return this.#loaded;
   }
@@ -995,8 +995,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
     return typeof code === "string" ? { name: loaded.manifest.name, displayName: loaded.page.displayName, decl, code } : null;
   }
 
-  // A design kit's stylesheet, or null.
-  kitCss(): string | null {
+  // A design kit's files, or null.
+  kitFiles(): KitFiles | null {
     return this.#current()?.kit ?? null;
   }
 
@@ -1218,7 +1218,8 @@ export class PluginSupervisor extends DurableObject<KernelEnv> {
   }
 }
 
-type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<boolean, Record<string, string[]>>; page: PluginPage; kit: string | null };
+type Loaded = { hash: string; manifest: Manifest; base: StubBase; bindings: Map<boolean, Record<string, string[]>>; page: PluginPage; kit: KitFiles | null };
+export type KitFiles = { css: string; parts: string | null };
 
 // What the app needs to draw a plugin's pages, from the cached version.
 export type PluginPage = { name: string; version: string; displayName: string; scopes: string[]; icon: string | null; ui: unknown };

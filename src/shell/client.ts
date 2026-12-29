@@ -686,7 +686,8 @@ export type KindFieldInfo = { name: string; title: string; type: "text" | "longt
 // `menu` places the kind in a top-level menu section; `list` is what its list
 // shows besides the name: field columns, a status field for filter tabs, and
 // the plugin's actions as a button on each row (docs/store.md section 1).
-export type MenuPlace = { section: string; order?: number };
+// `under`: a tab on the list of that kind (a short name, of the same owner).
+export type MenuPlace = { section: string; order?: number; under?: string };
 // `input` (issue #289): the fields a dialog asks for before it runs.
 export type KindListAction = { name: string; title: string; roles?: readonly string[]; input?: readonly KindFieldInfo[] };
 // `view` (issue #259): table, board (lanes by `status`) or cards; the kernel
@@ -704,7 +705,8 @@ export type AppearanceInfo = {
   layout: { plugin: string; displayName: string; sections?: readonly { name: string; icon?: string }[]; home?: readonly string[] } | null;
   themes: readonly { name: string; displayName: string }[];
   layouts: readonly { name: string; displayName: string }[];
-  kit?: { plugin: string; displayName: string; version: string } | null;
+  // `app`: it covers the app's own screens too.
+  kit?: { plugin: string; displayName: string; version: string; app?: boolean } | null;
   kits?: readonly { name: string; displayName: string }[];
 };
 // `approval.sender` (issue #258): the field that holds an approvable item's

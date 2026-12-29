@@ -13,6 +13,7 @@
    It installs your plugin with the plugins it needs. Each time you save a file it installs it again and takes new pictures: computer, phone and dark. Errors are at `http://127.0.0.1:4100/sandbox`. Put example items in `tests/examples.json`, with one very long name. Look at every picture and fix what you see before you go on.
 
    If you can't run commands, use `validate_plugin` and `preview_plugin`. They check that it works, not how it looks. Say so in the review.
+   For the catalog, a plugin must work as shipped: install it unchanged, do what its description says, and look. What differs between businesses is asked for in the app, never edited in the files.
 4. **Get it reviewed by someone who did not build it.** Start a second agent with `get_playbook` `review-a-plugin`, the plugin's files and the pictures. If you can't start one, do the review yourself in a fresh pass and say that you did.
 5. **Fix what the review found.** For anything you leave, write one line on why.
 6. **Ask for approval** with `request_install` or `request_upgrade`, with the `review`. Its `bundleHash` comes from `validate_plugin`, so any change after the review needs a new one. An open concern doesn't stop you: the person sees it on the approval and decides.

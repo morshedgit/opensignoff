@@ -356,27 +356,59 @@
       "maxItems": 5,
       "items": {
         "type": "object",
-        "required": ["name", "title", "fields", "max", "action"],
+        "required": [
+          "name",
+          "title",
+          "fields",
+          "max",
+          "action"
+        ],
         "additionalProperties": false,
         "properties": {
-          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
-          "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
           "fields": {
             "type": "array",
             "minItems": 1,
             "maxItems": 10,
             "items": {
               "type": "object",
-              "required": ["name", "type"],
+              "required": [
+                "name",
+                "type"
+              ],
               "additionalProperties": false,
               "properties": {
-                "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$" },
-                "type": { "enum": ["text", "url", "image"], "description": "text: plain text, escaped; url and image: an https address" }
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                },
+                "type": {
+                  "enum": [
+                    "text",
+                    "url",
+                    "image"
+                  ],
+                  "description": "text: plain text, escaped; url and image: an https address"
+                }
               }
             }
           },
-          "max": { "type": "integer", "minimum": 1, "maximum": 10 },
-          "action": { "$ref": "#/$defs/identifier" }
+          "max": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "action": {
+            "$ref": "#/$defs/identifier"
+          }
         }
       }
     },
@@ -670,7 +702,7 @@
               },
               "menu": {
                 "description": "Where the app lists this kind: under a top-level menu section with this label (the same label from several plugins is one section), sorted by order, then by plural. Without it the kind stays under its plugin.",
-                "$ref": "#/$defs/menu"
+                "$ref": "#/$defs/kindMenu"
               },
               "approval": {
                 "description": "Items of this kind need a sign-off before the plugin sends anything under them (needs gate.send). Asking (GATE.ask, or request_send_approval over MCP) freezes a digest of the item, fixes the recipients and puts one card in the inbox. Once an Owner or a Marketer approves it, the plugin sends each person's own email with GATE.send({ under: <item id>, to, subject, html, text }), with no further sign-off, at most once per contact (or per form post). Any save that changes the item ends its approval. purpose: marketing (the default: consent and the unsubscribe footer) or transactional. card.fields: this kind's fields the card lists. card.samples: one of this plugin's View ids, shown on the card in a sealed frame with { id } (the item's id), for example the email rendered for a few recipients. Exactly one of audience (one of this kind's json fields, holding a list of contact ids or a contact search { tags?, fields?, event? }) or on ({ event: \"form.sent\", filter: <a json field> }: a trigger; the item sends each time it fires, to the contact of each later form post matching the trigger frozen at the ask, once per post). sender (optional): one of this kind's text fields, holding the address of one of the workspace's sender identities (list_senders over MCP); the ask freezes it and shows it on the card, every send under the item goes from it, and an empty field means the channel's default sender.",
@@ -1017,8 +1049,11 @@
       }
     },
     "kit": {
-      "description": "A design kit: true says the bundle holds kit.css, one stylesheet of ready-made parts (a card, a status, facts) that the app gives to every plugin's cards, Views and experience frames, beside the theme's --os-* variables. It styles only what plugins draw, never the app's own screens. One kit is active at a time, chosen by the Owner like a theme; installing one makes it the active one. The app passes it on as it is and knows nothing of what is in it.",
-      "const": true
+      "description": "A design kit: the bundle holds kit.css, one stylesheet of ready-made parts (a card, a button, a status) that the app gives to every plugin's cards, Views and experience frames, beside the theme's --os-* variables. true: only what plugins draw. \"app\": also the app's own screens, where only how a part looks counts (colours of the theme, borders, corners, shadows, words, padding), never whether it shows or where it sits. An optional parts.json holds an example of each part for Settings, Appearance, Components. One kit is active at a time, chosen by the Owner like a theme; installing one makes it the active one.",
+      "enum": [
+        true,
+        "app"
+      ]
     },
     "theme": {
       "description": "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo; and (added since 0.7, issue #277) the default mode, warning, canvas and strong-border colours, ink primary buttons, density, letter-spacing, figures and a small radius. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
@@ -1382,13 +1417,35 @@
       "maxItems": 20,
       "items": {
         "type": "object",
-        "required": ["plugin"],
+        "required": [
+          "plugin"
+        ],
         "additionalProperties": false,
         "properties": {
-          "plugin": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$" },
-          "kinds": { "type": "array", "maxItems": 10, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]\\.[a-z][a-zA-Z0-9]{0,47}$" } },
-          "events": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/eventType" } },
-          "required": { "type": "boolean" }
+          "plugin": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+          },
+          "kinds": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]\\.[a-z][a-zA-Z0-9]{0,47}$"
+            }
+          },
+          "events": {
+            "type": "array",
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/eventType"
+            }
+          },
+          "required": {
+            "type": "boolean"
+          }
         }
       }
     },
@@ -1711,6 +1768,31 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200
+    },
+    "kindMenu": {
+      "description": "A place in the app's menu. section: a plain-text label of 1 to 40 characters, with no hidden characters and no spaces at either end. The same label from several plugins, in any case, is one section, shown as the first one spelled it. order sorts the entries in a section, lower first; entries without one come after, then by name. under (a kind only): the short name of another of this plugin's kinds in the same section. This kind is then a tab on that one's list, not an entry of its own.",
+      "type": "object",
+      "required": [
+        "section"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "under": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      }
     }
   }
 }

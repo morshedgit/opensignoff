@@ -3625,6 +3625,31 @@ describe("sidebar and Home (issue #154)", () => {
     );
   });
 
+  test("a kind under another is a tab on its list, not an entry of the menu", async () => {
+    const k = (name: string, plural: string, menu: Record<string, unknown>) => ({ name, title: plural, plural, owner: name.split(".")[0], fields: [], menu: { section: "Marketing", ...menu } });
+    const kinds = [k("mail.template", "Templates", { order: 1 }), k("mail.footer", "Email footers", { order: 2, under: "template" }), k("other.note", "Notes", { under: "template" })];
+    // Only within one plugin: the other one's keeps its own entry.
+    assert.deepEqual(menuSections({ kinds }).map((s) => s.entries.map((e) => e.label)), [["Templates", "Notes"]]);
+    const { kernel, shell } = await marketing();
+    kernel.kinds.push(...(kinds.slice(0, 2) as never[]));
+    const page = await shell.render(parseHash("#/store/mail.footer"));
+    const tabs = findAll(byId(page, "store-kinds"), (e) => e.tag === "a");
+    assert.deepEqual(tabs.map((t) => [textContent(t), t.attrs.href, t.attrs["aria-current"] ?? null]), [["Templates", "#/store/mail.template", null], ["Email footers", "#/store/mail.footer", "page"]]);
+    const menu = findAll(byId(page, "sidebar"), (e) => e.tag === "a" && e.attrs["aria-current"] === "page");
+    assert.deepEqual(menu.map((e) => e.attrs.href), ["#/store/mail.template"]);
+  });
+
+  test("the Components page shows the kit in use, read only, and Backups keeps its own place in the breadcrumb", async () => {
+    const { shell } = await marketing();
+    const page = await shell.render(parseHash("#/settings/appearance/components"));
+    const frames = findAll(byId(page, "components"), (e) => e.tag === "iframe");
+    assert.deepEqual(frames.map((f) => [f.attrs.src, f.attrs.sandbox]), [["/api/kit/sample", ""]]);
+    assert.equal(findAll(byId(page, "components"), (e) => ["form", "input", "button"].includes(e.tag)).length, 0);
+    const crumbs = (v: VNode) => textContent(findAll(v, (e) => (e.attrs.class ?? "").split(" ").includes("crumbs"))[0]);
+    assert.match(crumbs(page), /Appearance.*Components/);
+    assert.doesNotMatch(crumbs(await shell.render(parseHash("#/settings/backups"))), /Components/);
+  });
+
   test("labels that differ only in case are one section, shown as the first spelled it (issue #248)", () => {
     const k = (name: string, plural: string, section: string) => ({ name, title: plural, plural, owner: name.split(".")[0], fields: [], menu: { section } });
     const sections = menuSections({ kinds: [k("a.x", "Templates", "Marketing"), k("b.y", "Segments", "marketing"), k("c.w", "Reports", "MARKETING"), k("c.z", "Deals", "Sales")] });
@@ -3808,7 +3833,7 @@ describe("sidebar and Home (issue #154)", () => {
     // Issue #221: a name in the People list is a link that reads as the
     // name, as in the design: the ink colour and the row heading's weight,
     // underlined when pointed at and on keyboard focus.
-    assert.match(css, /^\.table-card tbody th, \.table-card tbody td:first-child \{ font-weight: 500; \}/m);
+    assert.match(css, /^\.table-card tbody td:first-child \{ font-weight: 500; \}/m);
     assert.match(css, /^\.table-card tbody th > a \{ color: var\(--fg\); text-decoration: none; \}/m);
     assert.match(css, /^\.table-card tbody th > a:hover, \.table-card tbody th > a:focus-visible \{ text-decoration: underline; \}/m);
     // The search box with "Add a contact" beside it: the button goes under

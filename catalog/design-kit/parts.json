@@ -1,0 +1,114 @@
+[
+  {
+    "name": "kit-box",
+    "title": "Card frame",
+    "use": "Around a card, on a screen or in a list.",
+    "html": "<div class=\"kit-box\"><p class=\"kit-title\">Spring menu</p><p class=\"kit-quiet\">What sits in the frame is up to the screen.</p></div>"
+  },
+  {
+    "name": "kit-button",
+    "title": "Button",
+    "use": "primary for the one main thing to do on a screen, danger for what can't be undone.",
+    "html": "<p><span class=\"kit-button primary\">Approve</span> <span class=\"kit-button\">Ask for changes</span> <span class=\"kit-button danger\">Delete</span></p>"
+  },
+  {
+    "name": "kit-input",
+    "title": "Input",
+    "use": "A box to type in or choose from.",
+    "html": "<p><span class=\"kit-input\">ann@example.com</span></p>"
+  },
+  {
+    "name": "kit-status",
+    "title": "Status",
+    "use": "good, wait and bad. The word always says it, never the colour alone.",
+    "html": "<p><span class=\"kit-status good\">Approved</span> <span class=\"kit-status wait\">Waiting for approval</span> <span class=\"kit-status bad\">Failed</span> <span class=\"kit-status\">Draft</span></p>"
+  },
+  {
+    "name": "kit-note",
+    "title": "Note",
+    "use": "One thing the person should know: good, wait or bad.",
+    "html": "<div class=\"kit-note\"><p>Nothing goes out before you approve it.</p></div><p></p><div class=\"kit-note wait\"><p>One person has no first name.</p></div><p></p><div class=\"kit-note bad\"><p>The last send failed.</p></div>"
+  },
+  {
+    "name": "kit-title",
+    "title": "Titles",
+    "use": "big for a page, small for a card.",
+    "html": "<p class=\"kit-title big\">Campaigns</p><p class=\"kit-title\">Who gets it</p><p class=\"kit-title small\">Spring menu</p>"
+  },
+  {
+    "name": "kit-quiet",
+    "title": "Quiet text, code and a link",
+    "use": "Text that comes second.",
+    "html": "<p><span class=\"kit-quiet\">Changed yesterday</span> <span class=\"kit-code\">spring-menu</span> <span class=\"kit-link\">Open</span></p>"
+  },
+  {
+    "name": "kit-facts",
+    "title": "Facts",
+    "use": "A name and its value.",
+    "html": "<dl class=\"kit-facts\"><dt>To</dt><dd>Regulars, 42 people</dd><dt>From</dt><dd>Example Studio</dd></dl>"
+  },
+  {
+    "name": "kit-numbers",
+    "title": "Numbers",
+    "use": "A few figures side by side.",
+    "html": "<div class=\"kit-numbers\"><div><small>Sent</small><b>42</b></div><div><small>Opened</small><b>31</b></div></div>"
+  },
+  {
+    "name": "kit-number",
+    "title": "One big number",
+    "use": "On a Home card.",
+    "html": "<p class=\"kit-number\">128</p>"
+  },
+  {
+    "name": "kit-table",
+    "title": "Table",
+    "html": "<table class=\"kit-table\"><thead><tr><th>Name</th><th>Email</th></tr></thead><tbody><tr><th>Ann Lee</th><td>ann@example.com</td></tr><tr><th>Ben Okafor</th><td>ben@example.com</td></tr></tbody></table>"
+  },
+  {
+    "name": "kit-list",
+    "title": "List",
+    "use": "Lines of the same thing.",
+    "html": "<ul class=\"kit-list\"><li><b>Ann Lee</b><span class=\"kit-quiet\">Opened</span></li><li><b>Ben Okafor</b><span class=\"kit-quiet\">Sent</span></li></ul>"
+  },
+  {
+    "name": "kit-steps",
+    "title": "Steps",
+    "use": "What to do, in order.",
+    "html": "<ol class=\"kit-steps\"><li>Write the email.</li><li>Choose who gets it.</li><li>Ask for approval.</li></ol>"
+  },
+  {
+    "name": "kit-tabbar",
+    "title": "Tabs of a screen",
+    "html": "<div class=\"kit-tabbar\"><span class=\"kit-tab active\">Templates</span><span class=\"kit-tab\">Email footers</span></div>"
+  },
+  {
+    "name": "kit-tabs",
+    "title": "Switch in a plugin's page",
+    "use": "Two or three ways to see the same thing.",
+    "html": "<div class=\"kit-tabs\"><a>Email</a><a>Plain text</a></div>"
+  },
+  {
+    "name": "kit-more",
+    "title": "More",
+    "use": "Details most people never need.",
+    "html": "<details class=\"kit-more\" open=\"\"><summary>Details for your developer</summary><div class=\"kit-in\"><p>Ids, codes and addresses.</p></div></details>"
+  },
+  {
+    "name": "kit-text",
+    "title": "Text block",
+    "use": "Plain text or code.",
+    "html": "<pre class=\"kit-text\">Hi Ann,\nThe spring menu is here.</pre>"
+  },
+  {
+    "name": "kit-empty",
+    "title": "Empty screen",
+    "use": "Nothing here yet, and what to do first.",
+    "html": "<div class=\"kit-empty\"><h2>No campaigns yet</h2><p>Ask your AI app to write one, or start with New campaign.</p></div>"
+  },
+  {
+    "name": "kit-card",
+    "title": "Card in a list",
+    "use": "What a plugin draws inside the frame.",
+    "html": "<div class=\"kit-box\"><div class=\"kit-card\"><div class=\"kit-glance\"><p class=\"kit-glance-top\">Example Studio</p><p class=\"kit-glance-title\">Spring menu</p><p class=\"kit-glance-text\">Six new dishes, from Friday.</p></div><p class=\"kit-title small\">Spring menu</p><p><span class=\"kit-status wait\">Waiting for approval</span></p><dl class=\"kit-facts\"><dt>To</dt><dd>Regulars, 42 people</dd></dl></div></div>"
+  }
+]

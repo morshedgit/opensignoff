@@ -188,7 +188,10 @@ async function load() {
     if (all) for (const d of readdirSync(catalog).sort()) if (existsSync(join(catalog, d, "manifest.json")) && !(await asClient.listPlugins()).some((p) => p.name === d) && d !== "dark-look") await add(join(catalog, d));
   }
   installed = b;
-  const screens: string[] = all ? ["#/", "#/activity", "#/approvals", "#/contacts", "#/contacts/suppressed", "#/media", "#/plugins", "#/settings/appearance", "#/settings/signin"] : [];
+  // A theme, a layout or a design kit changes the app itself, so its pictures
+  // are the app's screens and the components.
+  const looks = Boolean(m.theme || m.layout || m.kit);
+  const screens: string[] = all || looks ? ["#/", "#/activity", "#/approvals", "#/contacts", "#/contacts/suppressed", "#/media", "#/plugins", "#/settings/appearance", "#/settings/appearance/components", "#/settings/business", "#/settings/signin", "#/team"] : [];
   for (const p of all ? (await asClient.listPlugins()).map((x) => x.name) : [m.name as string]) screens.push(...(await screensOf(p)));
   state = { ok: true, build, errors: [], screens, pictures: [] };
   say(`build ${build} installed`);

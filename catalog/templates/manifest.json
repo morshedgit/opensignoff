@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "templates",
   "displayName": "Email templates",
-  "version": "4.9.0",
+  "version": "4.10.0",
   "description": "Emails you write once and use again. Reusable emails with merge fields ({{first_name|there}}) and one email footer you edit. Design the email with its images in HTML; the app shows it as people will get it. Campaigns and automations copy one before approval.",
   "author": {
     "name": "opensignoff catalog",
@@ -91,7 +91,8 @@
         "description": "The end of your emails: business name, address and unsubscribe link. {{business.name}}, {{business.address}} and {{unsubscribe_url}} (in HTML as href=\"{{unsubscribe_url}}\") are filled in when each email goes; opensignoff adds what it leaves out. Use the footer on a template adds it there.",
         "menu": {
           "section": "Marketing",
-          "order": 41
+          "order": 41,
+          "under": "template"
         },
         "list": {
           "actions": [
