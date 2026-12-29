@@ -9,7 +9,10 @@
 // fonts in a View). Every value is a plugin's text, shown as text.
 import type { AppearanceInfo, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, Folds } from "./common.ts";
+import { byPlugin } from "./approvals.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
+import { screen } from "./arrange.ts";
+import { SCREENS, type Block } from "../../contract/v0/screens.ts";
 import { reveal } from "./visible.ts";
 import { MODE_ATTR, OPTIONAL_COLORS, THEME_COLORS, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
 import type { BundleWarning, Manifest } from "../../contract/v0/validate.ts";
@@ -111,12 +114,10 @@ export class AppearanceView {
           ),
         )
       : null;
-    return h(
-      "section",
-      { class: "account", id: "appearance" },
-      h("h1", {}, "Appearance"),
-      status ? (status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, status.messages.join(" ")) : errorBox("Could not save.", status.messages)) : null,
-      h(
+    return screen("appearance", { class: "account", id: "appearance" }, {
+      title: h("h1", {}, "Appearance"),
+      _status: status ? (status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, status.messages.join(" ")) : errorBox("Could not save.", status.messages)) : null,
+      choices: h(
         "div",
         { class: "card step" },
         modeForm,
@@ -124,10 +125,10 @@ export class AppearanceView {
         a.layouts.length ? slot("layout", "Layout", "The order of the menu, the cards on Home and how lists look, for everyone.", a.layout, a.layouts) : null,
         me.role !== "owner" && (a.themes.length || a.layouts.length) ? h("p", { class: "muted" }, "Only an Owner can change the theme and the layout.") : null,
       ),
-      a.themes.length ? null : h("p", { class: "muted", id: "no-themes" }, "Want another look? Install a theme from the ", h("a", { href: "#/catalog" }, "Catalog"), "."),
-      h("p", {}, h("a", { href: "#/settings/appearance/components", id: "see-components" }, "See the components"), " the app is made of."),
-      a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts the screens are made of: cards, buttons, status.", a.kit ?? null, a.kits)) : null,
-    );
+      more: [a.themes.length ? null : h("p", { class: "muted", id: "no-themes" }, "Want another look? Install a theme from the ", h("a", { href: "#/catalog" }, "Catalog"), "."),
+      h("p", {}, h("a", { href: "#/settings/appearance/components", id: "see-components" }, "See the components"), " the app is made of.")],
+      developer: a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts the screens are made of: cards, buttons, status.", a.kit ?? null, a.kits)) : null,
+    });
   }
 
   // Every part of the design kit in use, in light and dark: what a designer
@@ -177,6 +178,11 @@ function sampleSrc(theme: ThemeDecl): string {
 }
 
 // The install and upgrade card's part for a bundle's look (issue #259).
+// The headings a layout writes on a screen of the app.
+function headings(blocks: readonly Block[]): string[] {
+  return blocks.flatMap((b) => (typeof b === "string" || "piece" in b ? [] : "columns" in b ? b.columns.flatMap(headings) : [..."fold" in b ? [b.fold] : b.card ? [b.card] : [], ...headings(b.blocks)]));
+}
+
 // `first`: a first install, which makes the theme and layout active; an
 // upgrade or a rollback changes the values of whichever is active, nothing more.
 export function bundleAppearance(m: Manifest | undefined, warnings: readonly BundleWarning[], first = true): VNode[] {
@@ -245,9 +251,22 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-layout" },
         h("h3", {}, "Layout: where things sit"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places and names.`),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places in the menu and their names. It can move what is on a screen, never hide what you decide about.`),
         l.sections ? h("p", {}, "Menu areas in this order: ", l.sections.map((s) => `${one(s.name)}${s.icon ? ` (${s.icon})` : ""}`).join(", ")) : null,
         l.home ? h("p", {}, "Home cards: ", l.home.map(one).join(", ")) : null,
+        l.screens
+          ? h(
+              "ul",
+              { id: "layout-screens" },
+              Object.entries(l.screens).flatMap(([id, a]) => {
+                const known = Object.hasOwn(SCREENS, id) ? SCREENS[id] : null;
+                if (!known) return [];
+                const words = headings(a.blocks ?? []);
+                const hides = (a.hide ?? []).map((n) => known.pieces[n]?.title ?? one(n));
+                return [h("li", {}, h("strong", {}, known.title), ": its parts in another order", words.length ? [", under its own headings ", byPlugin("the headings", words.map(one).join(", "))] : null, hides.length ? `. It leaves out: ${hides.join(", ")}` : null)];
+              }),
+            )
+          : null,
         l.lists ? h("ul", {}, l.lists.map((x) => h("li", {}, h("code", {}, one(x.kind)), ` as a ${x.view}`))) : null,
       ),
     );

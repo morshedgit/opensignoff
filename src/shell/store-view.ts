@@ -11,6 +11,7 @@ import type { DialogHost } from "./dialog.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { allComponents, checkUi, type StatCardDef } from "./ui.ts";
 import { h, hOn, isPreviewPath, pluginCard, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { screen } from "./arrange.ts";
 import type { Copy } from "./clipboard.ts";
 import { ImageFields, uploadName } from "./image-field.ts";
 import { ActionDialog } from "./action-dialog.ts";
@@ -239,15 +240,13 @@ export class StoreView {
     const k = kind;
     // Issue #331: the frame first (the header, the kind's stat cards), the
     // list once its things, their activity and their cards are in.
-    return h(
-      "section",
-      { class: "store" },
-      this.#header(one(k.plural), mayWrite(me) ? h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`) : null),
-      tabs.length ? h("nav", { class: "tabs", id: "store-kinds", "aria-label": one(tabs[0].plural) }, tabs.map((t) => h("a", { href: storeHref(t.name), class: t === kind ? "tab active" : "tab", "aria-current": t === kind ? "page" : null }, one(t.plural)))) : null,
+    return screen("list", { class: "store" }, {
+      title: this.#header(one(k.plural), mayWrite(me) ? h("a", { href: storeHref(kindName, "new"), class: "button primary", id: "store-new" }, `New ${one(k.title).toLowerCase()}`) : null),
+      tabs: tabs.length ? h("nav", { class: "tabs", id: "store-kinds", "aria-label": one(tabs[0].plural) }, tabs.map((t) => h("a", { href: storeHref(t.name), class: t === kind ? "tab active" : "tab", "aria-current": t === kind ? "page" : null }, one(t.plural)))) : null,
       // Issue #289: the kind's stat cards, above its list.
-      k.stats?.length ? await this.#later(gen, this.#statsBusy(k), () => this.#kindStats(k)) : null,
-      await this.#later(gen, h("div", { id: "store-body", "aria-busy": "true" }, h("p", { class: "muted" }, "Loading…")), () => this.#listBody(gen, me, k)),
-    );
+      numbers: k.stats?.length ? await this.#later(gen, this.#statsBusy(k), () => this.#kindStats(k)) : null,
+      items: await this.#later(gen, h("div", { id: "store-body", "aria-busy": "true" }, h("p", { class: "muted" }, "Loading…")), () => this.#listBody(gen, me, k)),
+    });
   }
 
   // The list part of a kind's screen: its things (kept from the last read
@@ -709,15 +708,13 @@ export class StoreView {
       editFold(fields),
       code.size ? this.#codePanel(k, valueOf, writable, empty, t ? { id: t.id, links: read?.links ?? [] } : null) : null,
     );
-    return h(
-      "section",
-      { class: "store detail" },
-      form,
+    return screen("item", { class: "store detail" }, {
+      main: form,
       // Issue #289: related records, under the detail groups.
-      t && k.detail?.related?.length ? await this.#later(gen, this.#relatedBusy(k), () => this.#loadRelated(k, t.id)) : null,
-      read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${kindTitle(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
-      read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, kindTitle(l.kind))])) : null,
-    );
+      related: t && k.detail?.related?.length ? await this.#later(gen, this.#relatedBusy(k), () => this.#loadRelated(k, t.id)) : null,
+      uses: read && read.links.length ? h("p", { class: "muted" }, "Uses: ", read.links.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, `${kindTitle(l.kind)} ${l.name ? shown(l.name) : "(gone)"}`)])) : null,
+      usedby: read && read.linkedFrom.length ? h("p", { class: "muted" }, "Used by: ", read.linkedFrom.map((l, i) => [i ? ", " : "", h("a", { href: storeHref(l.kind, l.id) }, kindTitle(l.kind))])) : null,
+    });
   }
 
   // ---------------------------------------------------------------- related

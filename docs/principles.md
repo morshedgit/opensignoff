@@ -11,7 +11,7 @@ Ten rules for building opensignoff. The builder follows them, and a second agent
 7. **Ask only what the person alone knows.** If the app knows it or can work it out, don't ask for it.
 8. **Plain words first.** Ids, codes and addresses are folded under "Details for your developer".
 9. **Use tokens for colours, fonts and sizes.** The only exception is something that would be wrong if the theme changed it, such as a paint sample, a logo or an email preview. If a token is missing, propose one for the design kit.
-10. **Only the core draws approvals.** What a person signs off is always shown by the core, never by a plugin.
+10. **Only the core draws approvals.** What a person signs off is always shown by the core, never by a plugin. A layout may arrange an approval, but the question and what is new or risky stay first and in the open.
 
 The core's own pages follow the same rules. What most people never need sits in a fold (`Folds` in `src/shell/common.ts`), and a form that is rarely used opens from a button.
 

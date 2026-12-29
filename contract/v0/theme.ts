@@ -10,6 +10,7 @@
 // kernel's stylesheet, the frames and the app's defaults.
 //
 // Pure: the validator, the kernel and the app all load it.
+import type { ScreensDecl } from "./screens.ts";
 
 export const THEME_COLORS = ["background", "surface", "text", "muted", "accent", "danger", "success", "border"] as const;
 export type ThemeColor = (typeof THEME_COLORS)[number];
@@ -253,6 +254,10 @@ const full = (hex: string) => `#${rgb(hex).map((v) => v.toString(16).padStart(2,
 
 // The custom properties of one mode, the derived ones included: text on the
 // accent (black or white, whichever reads better) and the soft tints.
+export const OWN_TINTS = {
+  light: { "--os-fill": "#eae5ef", "--os-accent-soft": "#f3e3f0", "--os-success-soft": "#f3e3f0", "--os-danger-soft": "#fbe9e6", "--os-warning": "#7a4a00", "--os-warning-soft": "#faefd6" },
+  dark: { "--os-fill": "#2a232f", "--os-accent-soft": "#3a1f36", "--os-success-soft": "#3a1f36", "--os-danger-soft": "#3a1d1a", "--os-warning": "#edbb5a", "--os-warning-soft": "#33290f" },
+} as const;
 export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<string, string> {
   const d = DEFAULT_THEME;
   const p: ThemePalette = (t ?? d).colors[mode];
@@ -291,6 +296,9 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   vars["--os-radius-field"] = t?.radiusSmall ?? "calc(var(--os-radius) * 0.65)";
   vars["--os-radius-tag"] = t?.radiusSmall ?? "calc(var(--os-radius) * 0.43)";
   vars["--os-border-field"] = t?.colors[mode].borderStrong ? vars["--os-border-strong"] : vars["--os-border"];
+  // Without a theme, the tints are the app's own (shell.css), so what a
+  // plugin draws and the Components page match the app's screens.
+  if (!t) Object.assign(vars, OWN_TINTS[mode]);
   const fonts = { ...d.fonts, ...(t?.fonts ?? {}) };
   vars["--os-font"] = fonts.body;
   vars["--os-font-heading"] = t?.fonts?.heading ?? t?.fonts?.body ?? d.fonts.heading;
@@ -367,6 +375,8 @@ export type LayoutDecl = {
   sections?: { name: string; icon?: AreaIcon }[];
   home?: string[];
   lists?: { kind: string; view: ListView }[];
+  // How the app's own screens are arranged (screens.ts).
+  screens?: ScreensDecl;
 };
 
 // The icon of an area: the layout's, else the suggested area's, else the

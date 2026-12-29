@@ -10,6 +10,10 @@ import { appStylesheet, kitErrors, readParts } from "../worker/kernel/appearance
 import { partClass } from "../src/shell/parts.ts";
 import { appParts } from "./app-parts.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
+import { fillItems, SCREENS, screenProblems, type ScreensDecl } from "../contract/v0/screens.ts";
+import { arrange, screen } from "../src/shell/arrange.ts";
+import { findAll, h, textContent } from "../src/shell/vdom.ts";
+import { OWN_TINTS } from "../contract/v0/theme.ts";
 
 test("the catalog's kit is allowed as it is", () => {
   const css = readCatalog().find((c) => c.name === "design-kit")!.bundle["kit.css"];
@@ -100,4 +104,67 @@ test("a kind may sit under another of its plugin's kinds, and only there", () =>
   assert.equal(problems("footer"), 1, "itself");
   assert.equal(problems("nothing"), 1);
   assert.ok(problems("footer", "template") > 0, "one that is itself under another");
+});
+
+const why = (screens: unknown) => screenProblems(screens, (s) => (s === "Approvals" ? "taken" : null)).map((p) => p.message);
+const contact = (blocks: unknown[], more = {}) => ({ contact: { blocks, ...more } });
+
+test("a layout may move, fold, group and leave out, as each piece's rule allows", () => {
+  assert.deepEqual(why(contact(["title", { columns: [["consent", { fold: "Remove", blocks: ["delete"] }], ["details", { piece: "fields", as: "kit-timeline" }]], wide: 0 }, "actions"], { width: "wide" })), []);
+  assert.deepEqual(why(contact(["title", "details", "actions", "consent", "delete"], { hide: ["fields"] })), []);
+  // Every screen's own pieces, one after another, are an arrangement.
+  for (const [id, s] of Object.entries(SCREENS)) assert.deepEqual(why({ [id]: { blocks: Object.keys(s.pieces) } }), [], id);
+});
+
+test("negative: a layout that leaves out, folds or moves down what must be there is refused", () => {
+  const ok = ["title", "details", "actions", "consent", "delete"];
+  for (const [screens, said] of [
+    [contact(["title", "details", "actions", "delete"]), /leaves out consent/],
+    [contact(ok, { hide: ["consent"] }), /can't be left out/],
+    [contact(["title", "details", "actions", "delete", { fold: "More", blocks: ["consent"] }]), /must stay in the open/],
+    [contact(["title", "details", "actions", "delete", { fold: "More", blocks: [{ columns: [["consent"], []] }] }]), /must stay in the open/],
+    [contact([...ok, "consent"]), /placed twice/],
+    [contact([...ok, "salary"]), /not a piece/],
+    [contact([...ok.slice(0, 4), { piece: "delete", as: "kit-timeline" }]), /keeps the app's own component/],
+    [contact([...ok, { card: "Approvals", blocks: [] }]), /taken/],
+    [contact([...ok, { html: "<b>x</b>" }]), /a block is/],
+    [{ payroll: { blocks: ["title"] } }, /not a screen/],
+    [{ approval: { blocks: ["decision", "ask", "risks", "content", "details"] } }, /comes first/],
+    [{ approval: { blocks: ["ask", "decision", "content", "details"] } }, /leaves out risks/],
+    [{ approval: { blocks: ["ask", "content", "risks", "decision", "details"] } }, /comes first/],
+    [{ approval: { blocks: ["ask", "risks", { card: "All safe", blocks: ["decision"] }, "content", "details"] } }, /only the app's own words/],
+    [{ approval: { blocks: [{ card: "", blocks: ["ask", "risks"] }, "decision", "content", "details"] } }, /comes first/],
+    [{ "sign-in": { blocks: ["title", "note", "password", "links"] } }, /leaves out providers/],
+  ] as [unknown, RegExp][]) assert.ok(why(screens).some((m) => said.test(m)), `${JSON.stringify(screens)}: ${why(screens).join(" | ")}`);
+});
+
+test("the app draws an arrangement: messages always, a piece it does not know at the end, only a free piece from a template", () => {
+  const page = () =>
+    screen("contact", { id: "contact" }, { title: h("h1", {}, "Ann"), _status: h("p", {}, "Could not save."), details: h("p", {}, "ann@example.com"), fields: h("p", {}, "own drawing"), consent: h("p", {}, "Agreed"), delete: h("p", {}, "Delete"), actions: null }, { items: { fields: [{ title: "Level", text: "Gold" }], consent: [{ title: "Agreed" }] } });
+  // Without a layout, exactly the app's own page.
+  assert.equal(textContent(arrange(page(), null)), "AnnCould not save.ann@example.comown drawingAgreedDelete");
+  const draw = (blocks: unknown[], more = {}, parts = {}) => arrange(page(), { screens: { contact: { blocks, ...more } } as ScreensDecl, parts, css: "" });
+  // Not checked here on purpose: what a broken or older layout still can't do.
+  assert.equal(textContent(draw(["title", "delete"], { hide: ["fields", "consent", "details"] })), "AnnCould not save.Deleteann@example.comAgreed");
+  const template = { "kit-t": [["ul", [], [["li", [["class", "each"]], ["{{title}}: {{text}}"]]]]] };
+  const one = draw(["title", { piece: "fields", as: "kit-t" }, { piece: "consent", as: "kit-t" }], {}, template);
+  const drawn = findAll(one, (e) => e.tag === "os-part");
+  assert.equal(drawn.length, 1, "only the free piece");
+  assert.deepEqual(drawn[0].card!.nodes, [["ul", [], [["li", [["class", "each"]], ["Level: Gold"]]]]]);
+  assert.ok(textContent(one).includes("Agreed"));
+  assert.throws(() => screen("contact", {}, { salary: null }), /not a piece/);
+});
+
+test("a template shows words only: markup in them stays text, and a tone goes only into a class", () => {
+  const nodes = fillItems([["ul", [], [["li", [["class", "each kit-status {{tone}}"], ["title", "{{tone}}"]], ["{{title}} {{tone}}"]]]]], [{ title: "<b>x</b>", tone: "bad" }]);
+  assert.deepEqual(nodes, [["ul", [], [["li", [["class", "each kit-status bad"], ["title", ""]], ["<b>x</b> "]]]]]);
+  const bad = (html: string) => kitErrors({ "kit.css": "", "parts.json": JSON.stringify([{ name: "kit-a", title: "A", for: "items", html }]) }).map((e) => e.message);
+  assert.match(bad("<ul><li>{{title}}</li></ul>")[0], /class each/);
+  assert.match(bad('<ul><li class="each">x</li></ul>')[0], /shows \{\{title\}\}/);
+  assert.deepEqual(bad('<ul><li class="each">{{title}}</li></ul>'), []);
+});
+
+test("without a theme the tints are the app's own", () => {
+  const css = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
+  for (const mode of ["light", "dark"] as const) for (const v of Object.values(OWN_TINTS[mode])) assert.ok(css.includes(v), v);
 });

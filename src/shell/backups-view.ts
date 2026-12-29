@@ -11,6 +11,7 @@ import { KernelApiError, type BackupNextPlace, type BackupOverview, type BackupR
 import { errorBox, errorMessages, Folds } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type BackupsOptions = {
@@ -96,21 +97,19 @@ export class BackupsView {
     // A run that goes, went wrong or was not a plain backup says something
     // the person came for.
     const told = last !== undefined && (last.kind !== "backup" || last.state !== "done" || last.report?.ok === false || last.report?.restoreRefused !== undefined);
-    return h(
-      "section",
-      { class: "account", id: "backups" },
-      h("h1", {}, "Backups"),
-      h("p", { class: "muted" }, on ? "A copy of everything here, kept somewhere else. Only your key opens it. Connected keys and passwords are never in it: after a restore you set those up again." : "Keep a copy of everything here somewhere else, that only your key opens. Connected keys and passwords are never in it. Three steps, once."),
-      this.#statusAt(undefined),
-      on || v.lastGood || v.missedAt || v.selfCheck || v.runs.some((r) => r.kind === "backup" && r.state === "failed") ? this.#health(v) : null,
-      on ? this.#now(v) : null,
-      this.#key(v, on ? "Key" : "1. Save your key"),
-      this.#destination(v, on ? "Place" : "2. Pick a place"),
-      this.#schedule(v, on ? "Schedule" : "3. Turn it on", on),
-      this.#folds.node("backup-history", told ? "Recent runs and history" : "History", [this.#runs(v), this.#kept(v), this.#changes(v)], { open: told }),
-      this.#folds.node("backup-restore-fold", "Restore a backup", this.#restore(v), { open: this.#confirmOver !== undefined || this.#anyway !== undefined }),
-      this.#vaultKeys(v),
-    );
+    return screen("backups", { class: "account", id: "backups" }, {
+      title: h("h1", {}, "Backups"),
+      intro: h("p", { class: "muted" }, on ? "A copy of everything here, kept somewhere else. Only your key opens it. Connected keys and passwords are never in it: after a restore you set those up again." : "Keep a copy of everything here somewhere else, that only your key opens. Connected keys and passwords are never in it. Three steps, once."),
+      _status: this.#statusAt(undefined),
+      health: on || v.lastGood || v.missedAt || v.selfCheck || v.runs.some((r) => r.kind === "backup" && r.state === "failed") ? this.#health(v) : null,
+      now: on ? this.#now(v) : null,
+      key: this.#key(v, on ? "Key" : "1. Save your key"),
+      place: this.#destination(v, on ? "Place" : "2. Pick a place"),
+      schedule: this.#schedule(v, on ? "Schedule" : "3. Turn it on", on),
+      history: this.#folds.node("backup-history", told ? "Recent runs and history" : "History", [this.#runs(v), this.#kept(v), this.#changes(v)], { open: told }),
+      restore: this.#folds.node("backup-restore-fold", "Restore a backup", this.#restore(v), { open: this.#confirmOver !== undefined || this.#anyway !== undefined }),
+      keys: this.#vaultKeys(v),
+    });
   }
 
   #statusAt(at: Status["at"]): VNode | null {

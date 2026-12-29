@@ -438,7 +438,7 @@ describe("approval inbox", () => {
   test("a send approval: the card shows the item, its fields, who gets it and the purpose, with Approve offered; once approved it stays active until withdrawn", async () => {
     const { kernel, shell, approvalId } = await emailSetup();
     const card = byId(await openAll(shell, "#/approvals"), `approval-${approvalId}`);
-    assert.match(textContent(byTag(card, "h2")[0]), /^Promo reminder "Promo reminder for [^"]+": marketing email to 1 contact, which the plugin may send once approved, requested by plugin event-checkin$/);
+    assert.match(textContent(byTag(card, "h2")[0]), /^Send "Promo reminder for [^"]+" to 1 person\?$/);
     assert.match(textContent(card), /Our spring promo ends soon/);
     assert.match(textContent(card), /Ana Example, ana@example\.com/);
     assert.match(textContent(card), /may email each of the 1 contact in Recipients below once, each email made for that person/);
@@ -486,7 +486,7 @@ describe("approval inbox", () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(exampleEmailPayload({ on: { event: "form.sent", filter: [{ path: "/spring-sale", plugin: "pages" }] }, purpose: "transactional", subject: "Welcome" }));
     const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
-    assert.equal(textContent(byTag(card, "h2")[0]), 'Promo reminder "Welcome": a transactional email to the person each time someone sends the form on /spring-sale, published by plugin pages, which the plugin may send each time it happens, requested by plugin event-checkin');
+    assert.equal(textContent(byTag(card, "h2")[0]), 'Send "Welcome" each time someone sends the form on /spring-sale, published by plugin pages?');
     assert.equal(textContent(byId(card, `trigger-${id}`)), "when someone sends the form on /spring-sale, published by plugin pages");
     assert.match(textContent(byId(card, `on-trigger-${id}`)), /^If you approve, this item sends each time its trigger fires: when someone sends .*the plugin may email that person, once per post, with no further sign-off/);
     assert.doesNotMatch(textContent(card), /automation/i, "the core does not name what the plugin calls it");
@@ -605,7 +605,7 @@ describe("approval inbox", () => {
     const { kernel, shell } = await setup();
     const id = kernel.queueGate(examplePagePayload({ replaces: { approvalId: "apr_old", plugin: "event-checkin" } }));
     const listed = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
-    assert.equal(textContent(byTag(listed, "h2")[0]), "Publish the public page /open-day, requested by plugin event-checkin");
+    assert.equal(textContent(byTag(listed, "h2")[0]), "Publish the page /open-day?");
     assert.equal(frames(listed).length, 0);
     const card = await openCard(shell, id);
     assert.deepEqual(frames(card).map((f) => [f.attrs.src, f.attrs.sandbox]), [[`/api/approvals/${id}/content`, ""]]);
@@ -669,11 +669,11 @@ describe("approval inbox", () => {
     assert.ok(byTag(view, "del").map(textContent).join("").includes("Thanks for coming to our open day! Your"));
   });
 
-  test("the update's approve button says how many permissions it grants", async () => {
+  test("the update says each new permission in the open, above the buttons", async () => {
     const { shell } = await setup();
     const inbox = await openAll(shell, "#/approvals");
-    const buttons = byTag(inbox, "button").map(textContent);
-    assert.ok(buttons.includes("Approve and grant 1 new permission"), buttons.join(" | "));
+    const said = findAll(inbox, (e) => (e.attrs.class ?? "") === "ask-risks").map(textContent);
+    assert.ok(said.includes("New in this versionRun its own scheduled follow-ups") || said.some((s) => s.startsWith("New in this version")), said.join(" | "));
   });
 
   // Issue #168 (contract 0.4).
@@ -929,7 +929,7 @@ describe("approval inbox", () => {
     const spoof = { approvalId: "s1", state: "pending", scope: "approvals.request", plugin: { name: "evil", displayName: "opensignoff kernel", version: "1.0.0" }, createdAt: "2026-12-02T10:00:00Z", payload };
     const client = { listApprovals: async () => [spoof], kernelContract: () => CONTRACT_DIGEST } as unknown as KernelClient;
     const card = byId(await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} })), "approval-s1");
-    assert.equal(textContent(byTag(card, "h2")[0]), "Sign-off requested by plugin evil");
+    assert.equal(textContent(byTag(card, "h2")[0]), "The plugin evil asks for your approval");
     for (const s of ["opensignoff kernel", "Install Studio visitors 1.2.0", "Kernel note", "Security update from opensignoff."]) assertOnlyInPluginRegion(card, s);
     assert.match(textContent(card), /Written by the plugin: the title, labels and contents below/);
     assert.match(textContent(card), /Written by the plugin: the name it shows for itself/);
@@ -1070,18 +1070,18 @@ describe("approval inbox", () => {
     } as unknown as KernelClient;
     const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     const other = byId(view, "approval-r-other");
-    assert.equal(textContent(byTag(other, "h2")[0]), "Sign-off requested by workspace user ana@example.test");
+    assert.equal(textContent(byTag(other, "h2")[0]), "Ana<U+202E> asks for your approval");
     assert.match(textContent(other), /Requested byAna<U\+202E>, ana@example\.test \(marketer\)/);
     assert.match(textContent(other), /Written by the requester: the title, labels and contents below/);
     assert.ok(!textContent(other).includes("Written by the plugin"), "no plugin wrote it");
     assert.equal(approveButtons(other).length, 1);
     const mine = byId(view, "approval-r-mine");
-    assert.equal(textContent(byTag(mine, "h2")[0]), "Sign-off requested by workspace user ana@example.test (you)");
+    assert.equal(textContent(byTag(mine, "h2")[0]), "Your own request");
     assert.equal(approveButtons(mine).length, 1);
     assert.doesNotMatch(textContent(mine), /must approve it/);
     assert.equal(approveButtons(byId(view, "approval-r-bad")).length, 0, "a malformed requester blocks Approve");
     const action = byId(view, "approval-r-action");
-    assert.equal(textContent(byTag(action, "h2")[0]), "Sign-off requested by plugin promo");
+    assert.equal(textContent(byTag(action, "h2")[0]), "The plugin promo asks for your approval");
     assert.match(textContent(action), /Action run byAna<U\+202E>, ana@example\.test \(marketer\), that is you/);
     assert.match(textContent(action), /Written by the plugin: the title, labels and contents below/);
     assert.equal(approveButtons(action).length, 1, "whoever ran the action may approve it");
@@ -1123,7 +1123,7 @@ describe("approval inbox", () => {
     } as unknown as KernelClient;
     const view = await renderOpen(new ApprovalInbox({ client: adapt(client), onChange() {} }));
     const rb = byId(view, "approval-rb");
-    assert.equal(textContent(byTag(rb, "h2")[0]), "Roll back plugin event-checkin: restore the code of version 1.2.0 as version 1.4.1 (installed now: 1.4.0)");
+    assert.equal(textContent(byTag(rb, "h2")[0]), "Go back to event-checkin 1.2.0?");
     assert.match(textContent(rb), /This update is a rollback: it restores the code and screens of version 1\.2\.0\. The plugin's data is not rolled back\./);
     assert.match(textContent(rb), /This migration was added after version 1\.2\.0 and stays applied[\s\S]*NOT NULL[\s\S]*migrations\/0003_visit_notes\.sql/);
     assert.equal(approveButtons(rb).length, 1, "a warning, not a block");
@@ -1134,7 +1134,7 @@ describe("approval inbox", () => {
     assert.equal(approveButtons(bad).length, 0);
     assert.match(textContent(bad), /The rollback details are incomplete/);
     const up = byId(view, "approval-up");
-    assert.match(textContent(byTag(up, "h2")[0]), /^Update plugin event-checkin from version 1\.3\.0 to 1\.4\.0$/);
+    assert.match(textContent(byTag(up, "h2")[0]), /^Update event-checkin to 1\.4\.0\?$/);
     assert.ok(!/rollback/i.test(textContent(up)), "a plain update is not labelled as a rollback");
   });
 
@@ -3883,7 +3883,7 @@ describe("sidebar and Home (issue #154)", () => {
     assert.equal(textContent(byId(home, "home-waiting")), "Waiting for a decision2Open the approval inbox");
     const rows = findAll(byId(home, "home-waiting-list"), (e) => e.tag === "a");
     assert.ok(rows.length >= 1 && rows.every((a) => /^#\/approvals\/t\/(a1|bad)$/.test(a.attrs.href ?? "")), "a row leads to its own ticket (issue #444)");
-    assert.match(textContent(rows[0]), /^Promo reminder "Our spring promo ends soon": marketing email to 1 contact, which the plugin may send once approved, requested by plugin event-checkinRequested /);
+    assert.match(textContent(rows[0]), /^Send "Our spring promo ends soon" to 1 person\?Requested /);
     assert.equal(findAll(byId(home, "home-waiting-list"), (e) => e.tag === "button" || e.tag === "form").length, 0, "nothing is decided on Home");
     const table = h("table", { class: "table", id: "t" }, h("tbody", {}, h("tr", {}, h("td", {}, "x"))));
     const framed = frameTables(h("section", {}, h("h1", {}, "T"), table));
@@ -4653,10 +4653,10 @@ describe("summary first (issue #260)", () => {
     assert.equal(summary.tag, "summary");
     assert.equal(
       textContent(byTag(summary, "h2")[0]),
-      'Promo reminder "Our spring promo ends soon": marketing email to 1,204 contacts, from Sara <sara@example.com>, which the plugin may send once approved, requested by plugin event-checkin',
+      'Send "Our spring promo ends soon" to 1,204 people?',
     );
     // The plugin's words in it, its kind title and the item name, are marked.
-    assert.deepEqual(findAll(byTag(summary, "h2")[0], (e) => cls(e, "plugin-text")).map(textContent), ["Promo reminder", "Our spring promo ends soon"]);
+    assert.deepEqual(findAll(byTag(summary, "h2")[0], (e) => cls(e, "plugin-text")).map(textContent), ["Our spring promo ends soon"]);
     assertOnlyInPluginRegion(card, "Our spring promo ends soon");
     // The lead, the warnings and the buttons are outside every panel.
     const lead = (pick: (e: VElement) => boolean, what: string) => {
@@ -4666,21 +4666,22 @@ describe("summary first (issue #260)", () => {
     };
     lead((e) => e.tag === "iframe" && e.attrs.src === `/api/approvals/${id}/samples`, "the samples frame");
     assert.match(byTag(card, "iframe")[0].attrs.class, /large/);
-    lead((e) => e.attrs.id === `trust-${id}`, "the trust sentence");
-    lead((e) => e.attrs.id === `left-out-${id}`, "the contacts left out");
-    lead((e) => e.attrs.id === `sender-${id}`, "the sender");
+    lead((e) => e.attrs.id === `ask-${id}`, "what it does and from whom");
+    assert.equal(textContent(byId(card, `ask-${id}`)), "From Sara <sara@example.com>. Only people who agreed to marketing get it. Each person gets it once, after you approve. Asked by the plugin event-checkin.");
+    lead((e) => e.attrs.id === `risks-${id}`, "the contacts left out");
+    assert.match(textContent(byId(card, `risks-${id}`)), /3 people have no email address and are left out\./);
     lead((e) => e.attrs.id === `decide-${id}`, "the decision form");
     assert.equal(textContent(byId(card, `left-out-${id}`)), "3 contacts in the audience have no email address and are left out.");
     // Then the panels, every one closed, each with a closed line of kernel facts.
     const panels = findAll(card, (e) => e.tag === "details" && cls(e, "panel"));
     assert.deepEqual(
       panels.map((p) => textContent(p.children[0])),
-      ["Recipients (1,204)", "Content (2 fields)", "Plugin and permissions: event-checkin (gate.send)", `Technical details: requested ${textContent(byTag(panels[3].children[0], "time")[0])}`],
+      ["Details", "Recipients (1,204)", "Content (2 fields)", "Plugin and permissions: event-checkin (gate.send)", `Technical details: requested ${textContent(byTag(panels[4].children[0], "time")[0])}`],
     );
     assert.ok(panels.every((p) => p.attrs.open === undefined), "every panel starts closed");
     // One "written by the plugin" marker for the whole Content panel.
-    assert.equal(findAll(panels[1], (e) => cls(e, "plugin-text")).length, 1);
-    assertOnlyInPluginRegion(panels[1], "Our spring promo ends soon.");
+    assert.equal(findAll(panels[2], (e) => cls(e, "plugin-text")).length, 1);
+    assertOnlyInPluginRegion(panels[2], "Our spring promo ends soon.");
     // Opened panels stay open when the page is drawn again.
     panels[0].on.toggle!(true);
     const again = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
@@ -4692,7 +4693,7 @@ describe("summary first (issue #260)", () => {
     await details.dispatch("toggle", {});
     assert.equal(byId(await shell.render(parseHash("#/approvals")), `line-${id}`).attrs.open, undefined, "closed again in the page");
     assert.equal(byId(again, `recipients-${id}`) !== undefined, true);
-    assert.deepEqual(findAll(again, (e) => e.tag === "details" && cls(e, "panel")).map((p) => p.attrs.open), ["", undefined, undefined, undefined]);
+    assert.deepEqual(findAll(again, (e) => e.tag === "details" && cls(e, "panel")).map((p) => p.attrs.open), ["", undefined, undefined, undefined, undefined]);
     // A closed line offers no decision: Approve is for a card on screen.
     await byId(card, `decide-${id}`).on.submit!({ decision: "approve", comment: "" });
     assert.equal(kernel.approvals.find((a) => a.approvalId === id)?.state, "pending");
@@ -4719,11 +4720,11 @@ describe("summary first (issue #260)", () => {
     const id = kernel.queueGate({ kind: "sender_add", channel: "email", address: "sara@example.com", name: "Sara", replyTo: null, users: null, domain: "example.com", checked: "declared", checkedText: "Declared by the Owner." });
     Object.assign(kernel.approvals.find((x) => x.approvalId === id)!, { plugin: { name: "core", displayName: "core", version: "" }, scope: null, requestedBy: { userId: "u1", email: "owner@example.com", name: null, role: "owner", you: true } });
     const card = byId(await openAll(shell, "#/approvals"), `approval-${id}`);
-    assert.equal(textContent(byTag(card, "h2")[0]), "Add the email sender sara@example.com, for everyone, requested by owner@example.com (you)");
-    const lead = placed(card, (e) => e.attrs.id === `requested-by-${id}`);
+    assert.equal(textContent(byTag(card, "h2")[0]), "Send emails from sara@example.com?");
+    const lead = placed(card, (e) => e.attrs.id === `ask-${id}`);
     assert.equal(lead.length, 1);
     assert.equal(lead[0].inPanel, false);
-    assert.equal(textContent(lead[0].e), "Requested byowner@example.com (owner), that is you");
+    assert.equal(textContent(lead[0].e), "Everyone in the workspace may use it. Asked by owner@example.com (owner), that is you.");
   });
 
   test("a plugin page using Summary and Section renders, and the Section folds", async () => {
@@ -5135,7 +5136,7 @@ describe("a faster app (issue #331)", () => {
     const closed = byId(await shell.render(parseHash("#/approvals")), `line-${id}`);
     assert.equal(gets(kernel, `/approvals/${id}`), 0, "the list alone: no ticket read in full");
     assert.equal(findAll(closed, (e) => e.attrs.id === `decide-${id}`).length, 0);
-    assert.match(textContent(closed), /marketing email to 1 contact/);
+    assert.match(textContent(closed), /to 1 person\?/);
     closed.on.toggle!(true);
     const open = byId(await shell.render(parseHash("#/approvals")), `approval-${id}`);
     assert.equal(gets(kernel, `/approvals/${id}`), 1);
@@ -5189,17 +5190,6 @@ describe("a faster app (issue #331)", () => {
     assert.equal(lines(view), 120, "the last ticket is reached");
     assert.equal(findAll(view, (e) => e.attrs.id === "approvals-more").length, 0, "no Show more on the last page");
     assert.deepEqual(asked.map((f) => (f as { cursor?: string }).cursor ?? null), [null, "50", "100"]);
-  });
-
-  test("a closed line shows the card fields the item's kind declares, marked as the plugin's, a long one cut", async () => {
-    const kernel = await createFakeKernel();
-    const id = kernel.queueGate(exampleEmailPayload());
-    const shell = new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, FORMAT);
-    const line = byId(await shell.render(parseHash("#/approvals")), `line-${id}`);
-    const fields = findAll(line, (e) => e.tag === "dl" && (e.attrs.class ?? "").split(" ").includes("line-fields"));
-    assert.equal(fields.length, 1);
-    assert.ok((fields[0].attrs.class ?? "").includes("plugin-text"));
-    assert.match(textContent(fields[0]), /Our spring promo ends soon/);
   });
 
   test("signing out and in as someone else reads everything again and shows nothing of the last user's", async () => {

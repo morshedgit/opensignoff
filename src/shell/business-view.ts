@@ -17,6 +17,7 @@ import type { EmailSettings, KernelClient, SenderIdentity, WorkspaceUser } from 
 import { errorBox, errorMessages, Folds } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type BusinessOptions = {
@@ -88,26 +89,22 @@ export class BusinessView {
       "Shown at the end of every email you send, as anti-spam laws ask. No email goes out without them.",
     );
     if (me.role !== "owner") {
-      return h(
-        "section",
-        { class: "account" },
-        h("h1", {}, "Business"),
+      return screen("business", { class: "account" }, {
+        title: h("h1", {}, "Business"),
         intro,
-        identity
+        identity: [identity
           ? h("dl", { class: "meta", id: "business-identity" }, h("dt", {}, "Name"), h("dd", {}, reveal(identity.name)), h("dt", {}, "Address"), h("dd", {}, reveal(identity.address)))
           : h("p", {}, "Not set yet."),
-        h("p", { class: "muted" }, "Only an Owner can change these."),
-        await sender,
-      );
+        h("p", { class: "muted" }, "Only an Owner can change these.")],
+        sender: await sender,
+      });
     }
     const keep = this.#identityStatus?.keep;
-    return h(
-      "section",
-      { class: "account" },
-      h("h1", {}, "Business"),
+    return screen("business", { class: "account" }, {
+      title: h("h1", {}, "Business"),
       intro,
-      status(this.#identityStatus, "Could not save."),
-      hOn(
+      _status: status(this.#identityStatus, "Could not save."),
+      identity: hOn(
         "form",
         { class: "form card", id: "form-business" },
         { submit: (v) => this.saveBusiness(v) },
@@ -121,9 +118,9 @@ export class BusinessView {
         ),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
-      await sender,
-      await senders,
-    );
+      sender: await sender,
+      senders: await senders,
+    });
   }
 
   // Issue #258: the sender identities besides the default, and the form that

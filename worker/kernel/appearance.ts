@@ -13,6 +13,7 @@
 // declares one leaves its slot empty.
 export { kindWithLayout } from "../../contract/v0/theme.ts";
 import { COLOR_VAR, googleFontsHref, OPTIONAL_COLORS, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
+import { fillItems, SCREENS, templateProblem, type Block, type ScreensDecl, type TemplateNode } from "../../contract/v0/screens.ts";
 import { KIT_FILE, KIT_PARTS_FILE, type BundleError, type KitPart, type Manifest } from "../../contract/v0/validate.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
@@ -192,9 +193,56 @@ export function readParts(text: string): { parts: KitPart[]; problems: string[] 
     const card = sanitizeCard(p.html);
     if (!card.ok) problems.push(`${p.name}: ${card.problems[0].message}`);
     else if (card.css) problems.push(`${p.name}: its styles belong in ${KIT_FILE}`);
-    else parts.push({ name: p.name, title: p.title, ...(p.use ? { use: p.use } : {}), html: card.html });
+    else if (p.for !== undefined && p.for !== "items") problems.push(`${p.name}: for is "items", or left out`);
+    else {
+      const why = p.for ? templateProblem(card.nodes) : null;
+      if (why) problems.push(`${p.name}: ${why}`);
+      else parts.push({ name: p.name, title: p.title, ...(p.use ? { use: p.use } : {}), ...(p.for ? { for: p.for } : {}), html: card.html });
+    }
   }
   return { parts, problems };
+}
+
+// The components of the kit an arrangement draws pieces with (layout.screens,
+// `as`), as checked templates, and the kit's stylesheet; null when it uses
+// none. One the kit does not have is left out: the app then draws the piece
+// its own way.
+export async function layoutParts(env: KernelEnv, a: Appearance): Promise<{ parts: Record<string, TemplateNode[]>; css: string } | null> {
+  const names = new Set<string>();
+  const walk = (blocks: readonly Block[]): void =>
+    blocks.forEach((b) => {
+      if (typeof b === "string") return;
+      if ("piece" in b) return void names.add(b.as);
+      if ("columns" in b) return b.columns.forEach(walk);
+      walk(b.blocks);
+    });
+  for (const s of Object.values(a.layout?.layout.screens ?? {})) walk(s.blocks);
+  if (!names.size) return null;
+  const files = a.kit?.app ? await plugins(env, a.kit.plugin).kitFiles() : null;
+  const all = [...(files?.parts ? readParts(files.parts).parts : []), ...(appKit()[KIT_PARTS_FILE] ? readParts(appKit()[KIT_PARTS_FILE]).parts : [])];
+  const parts: Record<string, TemplateNode[]> = {};
+  for (const n of names) {
+    const p = all.find((x) => x.name === n && x.for === "items");
+    const card = p ? sanitizeCard(p.html) : null;
+    if (card?.ok) parts[n] = card.nodes;
+  }
+  return { parts, css: a.kit?.app ? await kitCss(env, a) : (appKit()[KIT_FILE] ?? "") };
+}
+
+// What the sign-in pages are arranged by. They are drawn before anyone is
+// signed in, so this is public, and holds nothing about other screens.
+export function publicScreens(a: Appearance): ScreensDecl | null {
+  const own = Object.entries(a.layout?.layout.screens ?? {}).filter(([id]) => Object.hasOwn(SCREENS, id) && SCREENS[id].public);
+  return own.length ? Object.fromEntries(own) : null;
+}
+
+const SAMPLE_ITEMS = [
+  { title: "Campaign sent", text: "Spring menu, to 42 people", when: "Today", tone: "good" as const },
+  { title: "Waiting for approval", text: "Summer menu", when: "Yesterday", tone: "wait" as const },
+  { title: "Booking form", text: "Two new contacts", when: "Monday" },
+];
+function nodesHtml(nodes: readonly TemplateNode[]): string {
+  return nodes.map((n) => (typeof n === "string" ? esc(n) : `<${n[0]}${n[1].map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>${["br", "hr", "img"].includes(n[0]) ? "" : `${nodesHtml(n[2])}</${n[0]}>`}`)).join("");
 }
 
 // The Components page (GET /api/kit/sample), for a sealed frame: every part
@@ -213,7 +261,9 @@ export async function kitSample(env: KernelEnv, a: Appearance): Promise<string> 
   const vars = (mode: "light" | "dark") => Object.entries({ "--os-tracking-heading": "-0.025em", ...themeVars(theme, mode) }).map(([k, v]) => `${k}: ${v};`).join(" ");
   const href = googleFontsHref(theme);
   const row = (p: KitPart) => {
-    const html = (mode: string) => `<div class="os-side os-${mode}">${p.html}</div>`;
+    const filled = p.for ? sanitizeCard(p.html) : null;
+    const shown = filled?.ok ? nodesHtml(fillItems(filled.nodes, SAMPLE_ITEMS)) : p.html;
+    const html = (mode: string) => `<div class="os-side os-${mode}">${shown}</div>`;
     return `<section class="os-part" id="${esc(p.name)}"><h2>${esc(p.title)} <code>${esc(p.name)}</code></h2>${p.use ? `<p>${esc(p.use)}</p>` : ""}<div class="os-pair">${html("light")}${html("dark")}</div></section>`;
   };
   // The page's own words keep the kernel's look, so a kit can't change them.

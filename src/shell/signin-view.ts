@@ -8,6 +8,7 @@
 // Secrets: the client secret and the setup token are never put back into a
 // form after a failed submit, and the kernel never sends a secret back.
 import { type KernelClient, type McpTokenInfo, type MySignin, type OAuthConsentInfo, type SigninConfig, type SigninField, type SigninOptions, type SigninPreset, type SigninProvider, type SigninSettings, type WorkspaceUser } from "./client.ts";
+import { screen } from "./arrange.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
@@ -138,14 +139,12 @@ export class SigninViews {
     const said = note ? PROFILE_NOTES[note] : undefined;
     const linked = new Set(mine.logins.map((l) => l.providerId));
     const free = mine.providers.filter((p) => !linked.has(p.id));
-    return h(
-      "section",
-      { class: "account", id: "profile" },
-      h("h1", {}, "Profile"),
-      h("p", {}, h("strong", {}, me.name), ` (${me.email})`),
-      said ? h("div", { class: said.ok ? "notice ok" : "notice error", role: said.ok ? "status" : "alert", id: "profile-note" }, said.text) : null,
-      statusBox(this.#status.get("profile"), "Could not change your sign-in."),
-      h("h2", {}, "How you sign in"),
+    return screen("profile", { class: "account", id: "profile" }, {
+      title: h("h1", {}, "Profile"),
+      person: h("p", {}, h("strong", {}, me.name), ` (${me.email})`),
+      _note: said ? h("div", { class: said.ok ? "notice ok" : "notice error", role: said.ok ? "status" : "alert", id: "profile-note" }, said.text) : null,
+      _status: statusBox(this.#status.get("profile"), "Could not change your sign-in."),
+      ways: [h("h2", {}, "How you sign in"),
       h("p", { class: "muted", id: "profile-password" }, mine.hasPassword ? (mine.passwords ? "With your email and password." : "Password sign-in is turned off for this workspace.") : "You have no password."),
       mine.logins.length
         ? h(
@@ -167,8 +166,8 @@ export class SigninViews {
               ),
             ),
           )
-        : h("p", { class: "muted" }, "No sign-in provider is linked."),
-      free.length
+        : h("p", { class: "muted" }, "No sign-in provider is linked.")],
+      link: free.length
         ? [
             h("h2", {}, "Link an account"),
             h("p", { class: "muted" }, "After linking, that account signs you in even if its email is not the one here."),
@@ -179,8 +178,8 @@ export class SigninViews {
             ),
           ]
         : null,
-      this.#appsSignedIn(grants.filter((g) => g.revokedAt === null)),
-    );
+      apps: this.#appsSignedIn(grants.filter((g) => g.revokedAt === null)),
+    });
   }
 
   // Issue #406: the AI apps signed in as you with OAuth, each with Revoke.
@@ -235,14 +234,12 @@ export class SigninViews {
       return h("section", { class: "account", id: "authorize" }, h("h1", {}, "Allow an AI app"), errorBox("This sign-in request cannot be used.", errorMessages(err)));
     }
     const role = ROLE_WORD[info.user.role] ?? info.user.role;
-    return h(
-      "section",
-      { class: "account", id: "authorize" },
-      h("h1", {}, `Allow ${info.clientName} to use this workspace as you?`),
-      statusBox(this.#status.get("authorize"), "Could not finish."),
-      h(
+    return screen("authorize", { class: "account", id: "authorize" }, {
+      title: h("h1", {}, `Allow ${info.clientName} to use this workspace as you?`),
+      _status: statusBox(this.#status.get("authorize"), "Could not finish."),
+      facts: h(
         "div",
-        { class: "card" },
+        {},
         h("p", {}, "App: ", h("strong", { id: "authorize-client" }, info.clientName), info.clientDomain ? ` (published by ${info.clientDomain})` : h("small", { class: "muted" }, " (the app gave this name itself; it is not checked)")),
         h("p", {}, "Access goes to: ", h("strong", { id: "authorize-host" }, info.redirectHost)),
         info.redirectIsLoopback ? h("div", { class: "notice error", role: "alert" }, "This sends access to an app on your own computer. Continue only if you just started signing in from it.") : null,
@@ -252,14 +249,14 @@ export class SigninViews {
           { class: "muted" },
           `It can do over MCP what a ${role} can do, and nothing more. Anything it asks to send, publish or install waits for a sign-off in the approval inbox; it can never approve. Revoke it any time on your Profile.`,
         ),
-        h(
+      ),
+      decision: h(
           "div",
           { class: "buttons" },
           hOn("button", { type: "button", class: "primary", id: "authorize-allow" }, { click: () => this.decide(handle, "allow"), busy: "Allowing…" }, "Allow"),
           hOn("button", { type: "button", id: "authorize-deny" }, { click: () => this.decide(handle, "deny"), busy: "Denying…" }, "Deny"),
         ),
-      ),
-    );
+    }, { build: (p) => [p.title, p._status, h("div", { class: "card" }, p.facts, p.decision)] });
   }
 
   async decide(handle: string, decision: "allow" | "deny"): Promise<void> {
@@ -298,17 +295,15 @@ export class SigninViews {
   async recover(): Promise<VNode> {
     const state = this.#status.get("recover");
     const options = await this.options();
-    return h(
-      "section",
-      { class: "account", id: "recover" },
-      h("h1", {}, "Recover an Owner's sign-in"),
-      h(
+    return screen("recover", { class: "account", id: "recover" }, {
+      title: h("h1", {}, "Recover an Owner's sign-in"),
+      intro: h(
         "p",
         { class: "muted" },
         "For an Owner who cannot sign in. You need the setup token that npm run setup printed when it installed the workspace. Set a new password (this also turns password sign-in back on and removes your provider links), or link a provider account. Either way your other sessions end and the other Owners are told.",
       ),
-      statusBox(state, "Could not recover the sign-in."),
-      hOn(
+      _status: statusBox(state, "Could not recover the sign-in."),
+      form: hOn(
         "form",
         { class: "form card", id: "form-recover" },
         { submit: (v) => this.submitRecover(v) },
@@ -318,8 +313,8 @@ export class SigninViews {
         h("button", { type: "submit", class: "primary" }, "Set the password and sign in"),
         options?.providers.length ? options.providers.map((p) => h("button", { type: "submit", name: "provider", value: p.id, id: `recover-with-${p.id}` }, `Link ${p.label} instead`)) : null,
       ),
-      h("p", {}, h("a", { href: "#/sign-in" }, "Back to sign in"), "."),
-    );
+      links: h("p", {}, h("a", { href: "#/sign-in" }, "Back to sign in"), "."),
+    }, { build: (p) => h("div", { class: "signin" }, Object.values(p)) });
   }
 
   async submitRecover(v: FormValues): Promise<void> {
@@ -357,25 +352,23 @@ export class SigninViews {
       return h("section", {}, h("h1", {}, "Sign-in"), errorBox("Could not load the sign-in settings.", errorMessages(err)));
     }
     const editing = this.#editing;
-    return h(
-      "section",
-      { class: "account", id: "signin-settings" },
-      h("h1", {}, "Sign-in"),
-      h(
+    return screen("sign-in-settings", { class: "account", id: "signin-settings" }, {
+      title: h("h1", {}, "Sign-in"),
+      intro: h(
         "p",
         { class: "muted" },
         "Let your team sign in with an account they already have. Only people you added on the Team page can sign in, whichever way they use.",
       ),
-      statusBox(this.#status.get("settings"), "Could not change the sign-in settings."),
-      h("h2", {}, "Passwords"),
+      _status: statusBox(this.#status.get("settings"), "Could not change the sign-in settings."),
+      passwords: [h("h2", {}, "Passwords"),
       h(
         "div",
         { class: "card", id: "password-switch" },
         h("p", {}, s.passwords ? "Password sign-in is allowed." : "Password sign-in is turned off: people sign in only with a provider."),
         h("p", { class: "muted" }, "You can turn it off once every Owner has another way to sign in. An Owner who gets locked out can come back with the setup token, on the sign-in page."),
         this.#passwordSwitch(s),
-      ),
-      h("h2", {}, "Other ways to sign in"),
+      )],
+      providers: [h("h2", {}, "Other ways to sign in"),
       s.available
         ? null
         : h(
@@ -411,9 +404,9 @@ export class SigninViews {
               ),
             ),
           )
-        : h("p", { class: "muted" }, "None yet."),
-      editing ? this.#form(s, editing) : null,
-      editing
+        : h("p", { class: "muted" }, "None yet.")],
+      form: editing ? this.#form(s, editing) : null,
+      add: editing
         ? null
         : [
             h("h2", {}, "Add another way"),
@@ -423,7 +416,7 @@ export class SigninViews {
               s.presets.map((p) => hOn("button", { type: "button", id: `preset-${p.id}` }, { click: () => ((this.#editing = { preset: p.id }), this.#status.delete("form"), this.#o.onChange()) }, p.custom ? (p.config.kind === "oidc" ? "Another provider" : "Another provider (OAuth 2.0)") : p.label)),
             ),
           ],
-    );
+    });
   }
 
   // Turning passwords off names, first, everyone it would leave with no way

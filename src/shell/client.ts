@@ -1,6 +1,7 @@
 // The shell's only way to talk to the kernel. docs/shell.md section 4
 // documents these routes; the kernel serves them (worker/kernel/api.ts) and
 // the test fixture (scripts/fixtures/fake-kernel.ts) answers the same API.
+import type { ScreensDecl } from "../../contract/v0/screens.ts";
 import type { ApprovalItem, ApprovalState, FrozenTrigger, HttpSendRequest, KeepRule } from "../../contract/v0/types.ts";
 import type { ThemeMode } from "../../contract/v0/theme.ts";
 import type { Format } from "./ui.ts";
@@ -641,7 +642,8 @@ export type SetupInput = { readonly token: string; readonly email: string; reado
 // Sign-in providers (issue #375, docs/kernel.md section 37). A provider is
 // data: its kind and the fields CONFIG_FIELDS describes, all from the kernel.
 export type SigninChoice = { readonly id: string; readonly label: string };
-export type SigninOptions = { readonly passwords: boolean; readonly providers: readonly SigninChoice[] };
+// `screens`: how the active layout arranges the pages before sign-in.
+export type SigninOptions = { readonly passwords: boolean; readonly providers: readonly SigninChoice[]; readonly screens?: ScreensDecl | null };
 export type SigninConfig = { readonly kind: "oidc" | "oauth2"; readonly [field: string]: string | undefined };
 export type SigninField = { readonly key: string; readonly kinds: readonly ("oidc" | "oauth2")[]; readonly label: string; readonly help: string; readonly required?: boolean; readonly options?: readonly { value: string; label: string }[] };
 export type SigninPreset = { readonly id: string; readonly label: string; readonly config: SigninConfig; readonly trustEmails: boolean; readonly custom?: boolean; readonly note: string };
@@ -708,6 +710,8 @@ export type AppearanceInfo = {
   // `app`: it covers the app's own screens too.
   kit?: { plugin: string; displayName: string; version: string; app?: boolean } | null;
   kits?: readonly { name: string; displayName: string }[];
+  // The kit's components the active layout draws pieces with.
+  components?: { parts: Record<string, CardNode[]>; css: string } | null;
 };
 // `approval.sender` (issue #258): the field that holds an approvable item's
 // sender address; the edit form offers the identities the user may use.

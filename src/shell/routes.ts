@@ -39,7 +39,7 @@
 // a page reads around itself is reused across routes. A page draws its frame
 // with the counts it last knew and fills in the approvals badge, the
 // running count and the notices as they arrive: no page waits for them.
-import { KernelApiError, type ActivityInfo, type ActivityNotice, type ActivitySummary, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { KernelApiError, type ActivityInfo, type ActivityNotice, type ActivitySummary, type KernelClient, type SigninOptions, type WorkspaceUser } from "./client.ts";
 import { ActivityPoller, ActivityView, noticesRegion, type Timer } from "./activity-view.ts";
 import { AccountViews } from "./account.ts";
 import { PROFILE_NOTES, SIGNIN_NOTES, SigninViews } from "./signin-view.ts";
@@ -66,6 +66,8 @@ import { BackupsView } from "./backups-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
 import { topKind } from "./kinds.ts";
+import { arrange, type Look } from "./arrange.ts";
+import type { ScreensDecl } from "../../contract/v0/screens.ts";
 import { findAll, h, textContent, type VElement, type VNode } from "./vdom.ts";
 import { Experiences, type ExperienceHost, type Timers, type ViewMemory } from "./experience.ts";
 import { cachedClient, ClientCache } from "./cache.ts";
@@ -425,10 +427,10 @@ export class Shell {
     // A part of the page that takes the place of the one shown gets its
     // tables framed, as the whole page does.
     const replace = opts.replace;
-    this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
+    this.#replace = replace ? (node) => replace(frameTables(arrange(node, this.#look()))) : undefined;
     this.#focus = opts.focus;
     const fill = opts.fill;
-    this.#fill = fill ? (node) => fill(frameTables(node)) : undefined;
+    this.#fill = fill ? (node) => fill(frameTables(arrange(node, this.#look()))) : undefined;
     this.#dialog = opts.dialog;
     this.#after = opts.after;
     this.#areas = opts.areas;
@@ -552,8 +554,22 @@ export class Shell {
   }
 
   // The sign-in form with a button per sign-in provider (issue #375).
-  async #signInPage(note?: string, go?: string, reason?: string, next?: string): Promise<VNode> {
+  // How the active layout arranges the app's screens (arrange.ts).
+  #look(): Look | null {
+    const a = this.#nav?.data.appearance;
+    return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, css: a.components?.css } : null;
+  }
+
+  // The same for the pages before sign-in, which ask the kernel for it.
+  #publicScreens: ScreensDecl | null = null;
+  async #publicOptions(): Promise<SigninOptions | null> {
     const options = await this.#signin.options();
+    if (options) this.#publicScreens = options.screens ?? null;
+    return options;
+  }
+
+  async #signInPage(note?: string, go?: string, reason?: string, next?: string): Promise<VNode> {
+    const options = await this.#publicOptions();
     return this.#account.signIn(note, go, { providers: this.#signin.buttons(options, next), passwords: options?.passwords, problem: reason ? SIGNIN_NOTES[reason] : undefined });
   }
 
@@ -562,7 +578,7 @@ export class Shell {
   async render(route: Route): Promise<VNode> {
     const page = await this.#render(route);
     if (page.kind === "el" && page.attrs.id === "frame") return page;
-    return h("div", { class: "plain" }, h("header", { class: "top" }, h("a", { class: "brand", href: "#/" }, "opensignoff")), h("div", { class: "plain-page" }, page));
+    return h("div", { class: "plain" }, h("header", { class: "top" }, h("a", { class: "brand", href: "#/" }, "opensignoff")), h("div", { class: "plain-page" }, frameTables(arrange(page, { screens: this.#publicScreens ?? undefined }))));
   }
 
   async #render(route: Route): Promise<VNode> {
@@ -594,9 +610,10 @@ export class Shell {
         return this.#render({ kind: "home" });
       }
       if (route.kind === "sign-in") return this.#signInPage(undefined, "#/", route.reason);
+      if (route.kind !== "invite") await this.#publicOptions();
       if (route.kind === "recover") return this.#signin.recover();
       if (route.kind === "setup") return this.#account.setup();
-      const options = await this.#signin.options();
+      const options = await this.#publicOptions();
       return this.#account.acceptInvite({ providers: this.#signin.inviteButtons(options), passwords: options?.passwords, start: (provider, token) => this.#signin.start(provider, token) });
     }
     let me: WorkspaceUser;
@@ -634,7 +651,7 @@ export class Shell {
     const under = route.kind === "store" && !route.id ? nav.kinds.find((k) => k.name === route.thingKind) : undefined;
     const current = under ? storeHref(topKind(nav.kinds, under).name) : hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting: this.#waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
-    const framed = frameTables(page);
+    const framed = frameTables(arrange(page, this.#look()));
     return h(
       "div",
       { class: "frame", id: "frame" },

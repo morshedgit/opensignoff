@@ -25,6 +25,7 @@ import { pluginIcon } from "./icon.ts";
 import { pageHref } from "./plugin-view.ts";
 import { relationsLine } from "./approvals.ts";
 import { h, hOn, type VNode } from "./vdom.ts";
+import { screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type PluginsHomeOptions = { client: KernelClient; onChange: () => void; format?: FormatOptions };
@@ -108,15 +109,13 @@ export class PluginsHome {
         kept = err instanceof Error ? err : new Error(String(err));
       }
     }
-    return h(
-      "section",
-      {},
-      h("h1", {}, "Plugins"),
-      status(this.#status, "That did not work."),
-      plugins.length ? h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile)) : h("p", { class: "card empty" }, "No plugins are installed."),
-      h("p", {}, h("a", { class: "button", href: "#/catalog" }, "Add a plugin")),
-      kept === null || (!(kept instanceof Error) && kept.length === 0) ? null : this.#kept(kept),
-    );
+    return screen("plugins", {}, {
+      title: h("h1", {}, "Plugins"),
+      _status: status(this.#status, "That did not work."),
+      list: plugins.length ? h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile)) : h("p", { class: "card empty" }, "No plugins are installed."),
+      add: h("p", {}, h("a", { class: "button", href: "#/catalog" }, "Add a plugin")),
+      kept: kept === null || (!(kept instanceof Error) && kept.length === 0) ? null : this.#kept(kept),
+    });
   }
 
   async #catalog(me: WorkspaceUser): Promise<VNode> {
@@ -127,14 +126,12 @@ export class PluginsHome {
       return h("section", {}, h("h1", {}, "Catalog"), errorBox("Could not load the catalog.", errorMessages(err)));
     }
     const owner = me.role === "owner";
-    return h(
-      "section",
-      {},
-      h("h1", {}, "Catalog"),
-      h("p", { class: "muted" }, "Add something to the app. You see what a plugin may do, and approve it, before it runs."),
-      status(this.#status, "That did not work."),
-      list.length ? h("ul", { class: "catalog-list", id: "catalog-list" }, [...list].sort((a, b) => Number(a.state !== "available") - Number(b.state !== "available")).map((p) => this.#catalogItem(p, owner))) : h("p", { class: "card empty" }, "This release has no catalog."),
-    );
+    return screen("catalog", {}, {
+      title: h("h1", {}, "Catalog"),
+      intro: h("p", { class: "muted" }, "Add something to the app. You see what a plugin may do, and approve it, before it runs."),
+      _status: status(this.#status, "That did not work."),
+      list: list.length ? h("ul", { class: "catalog-list", id: "catalog-list" }, [...list].sort((a, b) => Number(a.state !== "available") - Number(b.state !== "available")).map((p) => this.#catalogItem(p, owner))) : h("p", { class: "card empty" }, "This release has no catalog."),
+    });
   }
 
   #catalogItem(p: CatalogPlugin, owner: boolean): VNode {

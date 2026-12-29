@@ -14,6 +14,7 @@ import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUN
 import { kitCss, kitErrors, readAppearance } from "./appearance.ts";
 import { reviewProblem, reviewSchema, type PluginReview } from "./plugin-review.ts";
 import { bundleHash } from "./supervisor.ts";
+import { SCREENS } from "../../contract/v0/screens.ts";
 import { MENU_AREAS, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS } from "../../contract/v0/theme.ts";
 import { MAX_ICON_PNG_BYTES, MAX_ICON_SVG_BYTES, MIN_ICON_PNG_SIDE } from "../../contract/v0/icon.ts";
 import { CONTRACT_VERSION, CORE_EVENTS, layoutWarnings, MAX_UNGROUPED_FIELDS, migrationFiles, pageComponents, RESERVED_NAMES, SCOPES, SENSITIVE_INPUT_MESSAGE, usesCovering, validateBundle, validateUpgrade, type Bundle, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
@@ -469,6 +470,7 @@ async function getContract(ctx: ToolContext) {
     beforeYouBuild: BUILDER_GUIDANCE,
     designSystem: {
       ...DESIGN_SYSTEM,
+      screens: { use: "The app's own screens and their pieces. A plugin's layout.screens arranges them; top, show and reach pieces must be there (docs/contract.md section 3).", list: SCREENS },
       kit: css
         ? { plugin: look.kit!.plugin, use: "Write plain HTML with these class names in cards and Views before you style anything yourself, and name this plugin in manifest uses.", css: untrustedText(css, "plugin") }
         : { use: "No design kit is active. The catalog has one (request_install with catalog: design-kit)." },

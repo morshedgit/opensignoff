@@ -21,7 +21,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
-import { type Appearance, AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kitSample, kindWithLayout, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
+import { type Appearance, AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kitSample, kindWithLayout, layoutParts, publicScreens, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { appOrigin, errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
@@ -333,7 +333,11 @@ const startAnswer = (r: { ok: true; url: string; cookie: string }) =>
 
 // What the sign-in page shows: whether passwords are allowed and a button
 // per enabled provider (id and label only).
-route("GET", "/signin/providers", "public", async (c) => c.json({ ...(await signinSettings(c.env)), providers: await enabledProviders(c.env) }));
+route("GET", "/signin/providers", "public", async (c) => {
+  // How the active layout arranges the pages before sign-in, when it does.
+  const screens = publicScreens(await readAppearance(c.env));
+  return c.json({ ...(await signinSettings(c.env)), providers: await enabledProviders(c.env), ...(screens ? { screens } : {}) });
+});
 
 // Starts a sign-in, or accepting an invite (`purpose: "invite"` with the
 // invite code), through a provider: the answer is the provider's address to
@@ -876,6 +880,7 @@ route("GET", "/appearance", ANY_ROLE, async (c) => {
     theme: a.theme ? { plugin: a.theme.plugin, displayName: a.theme.displayName, key: `${a.theme.plugin}@${a.theme.version}`, ...(a.theme.theme.logo ? { logo: a.theme.theme.logo } : {}), ...(a.theme.theme.mode ? { mode: a.theme.theme.mode } : {}) } : null,
     layout: a.layout ? { plugin: a.layout.plugin, displayName: a.layout.displayName, ...a.layout.layout } : null,
     kit: a.kit,
+    components: await layoutParts(c.env, a),
     themes: a.themes,
     layouts: a.layouts,
     kits: a.kits,

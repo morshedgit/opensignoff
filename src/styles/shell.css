@@ -361,7 +361,7 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .line-fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0 0; font-size: 0.9em; }
 .line-fields dt { font-weight: 600; }
 .line-fields dd { margin: 0; overflow-wrap: anywhere; }
-.email-frame.large { height: min(75vh, 760px); min-height: 480px; }
+.email-frame.large { height: min(50vh, 520px); min-height: 320px; }
 /* Summary, Section and field groups (plugin pages, a kind's screen). */
 .components > .summary, .components > .section { grid-column: 1 / -1; }
 /* Issue #266: a component waiting for its data; a table or a board takes the full width. */
@@ -392,7 +392,52 @@ pre.diff .skip { color: var(--muted); }
 .asset.thumb { display: block; max-width: 10rem; max-height: 7.5rem; }
 .decision { border-top: 1px solid var(--line); margin-top: var(--pad); padding-top: 16px; display: grid; gap: 10px; }
 .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
-#signin-providers { margin-bottom: 16px; }
+/* Sign in, and the pages before it: one card in the middle. */
+.signin { display: grid; gap: 14px; max-width: 420px; margin: 6vh auto 0; }
+.signin > * { margin: 0; }
+.signin-card > * { margin: 0 0 14px; }
+.signin-card > :last-child { margin-bottom: 0; }
+.signin .field { max-width: none; }
+.signin form > button, #signin-providers > button { width: 100%; margin: 0; }
+.signin form > button + button { margin-top: 10px; }
+.signin-or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 0.87rem; }
+.signin-or::before, .signin-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.signin-links { display: grid; gap: 4px; padding: 0 4px; font-size: 0.87rem; color: var(--muted); }
+.signin-links p { margin: 0; }
+/* An approval: the question, a line about it, what is new or risky, what
+   goes out, the buttons, and the rest folded. */
+.approval-line > summary { flex-wrap: nowrap; align-items: baseline; }
+.approval-line > summary > h2 { flex: 1; }
+.approval-line > summary > .badge { order: 2; align-self: flex-start; }
+.approval-line[open] > summary { padding-bottom: 6px; }
+.ask-line { max-width: 72ch; margin: 0 0 14px; color: var(--muted); }
+.ask-risks { max-width: 72ch; margin: 0 0 16px; }
+.ask-risks h3 { margin: 0 0 4px; }
+.ask-risks ul { margin: 0; padding-left: 20px; }
+.ask-risks .bad { color: var(--bad); font-weight: 500; }
+.approval-body > .decision { margin-bottom: 6px; }
+.decision .fold { margin: 0; }
+.approval-body > .panel { border: 0; border-top: 1px solid var(--line); }
+.approval-body > .panel > summary { color: var(--muted); font-weight: 500; }
+/* A screen an active layout arranges (arrange.ts). */
+.arranged { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
+.arranged > *, .column > *, .arranged .piece > :last-child, .arranged .card > :last-child { margin-bottom: 0; }
+.arranged .piece > :first-child { margin-top: 0; }
+.arranged .card .card, .arranged .card .table-card { box-shadow: none; }
+.columns { display: grid; gap: var(--gap); align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.column { display: grid; gap: var(--gap); min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.arranged.width-narrow { max-width: 460px; }
+.arranged.width-wide { max-width: none; }
+.arranged.centered { margin-inline: auto; }
+.arranged.centered:not(.width-narrow, .width-wide) { max-width: 760px; }
+@media (min-width: 900px) {
+  .columns-2.wide-0 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .columns-2.wide-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .columns-3.wide-0 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .columns-3.wide-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
+  .columns-3.wide-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
+}
+.slot-part-frame, .slot-card.slot-part { max-height: none; cursor: auto; }
 /* The Plugins page as app tiles (issue #270): the icon, the name under it,
    the version and a badge. At least 128 px icons; three across on a phone
    (below), where the icon takes its column's width. */

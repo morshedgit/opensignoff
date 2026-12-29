@@ -1339,7 +1339,7 @@
       }
     },
     "layout": {
-      "description": "How the app lays out what plugins add (issue #259), as data: the order and icon of the menu's plugin sections, the Home cards in order (\"<plugin>.<StatCard id>\"), and how kinds' lists are shown. The app's own sections keep their places and nothing goes inside them. Installing it is an Owner sign-off; the Owner chooses the one active layout.",
+      "description": "How the app lays out what plugins add (issue #259), as data: the order and icon of the menu's plugin sections, the Home cards in order (\"<plugin>.<StatCard id>\"), how kinds' lists are shown, and how the app's own screens are arranged (screens). The app's own sections of the menu keep their places and nothing goes inside them. Installing it is an Owner sign-off; the Owner chooses the one active layout.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -1408,6 +1408,10 @@
               }
             }
           }
+        },
+        "screens": {
+          "type": "object",
+          "description": "How the app's own screens are arranged: { \"<screen>\": { blocks, hide?, width?, center? } }. contract/v0/screens.ts lists each screen's pieces and how each must be shown (top, show, reach, free). A block is a piece's name; { piece, as: \"kit-<name>\" } for a free piece drawn with a component of the design kit; { columns: [[...], [...]], wide? }; { card: \"<heading or empty>\", blocks }; or { fold: \"<heading>\", blocks }. The app draws every piece, so a layout never sees what is in it. Refused when it leaves out, folds or moves down a piece that must be there."
         }
       }
     },

@@ -21,6 +21,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 import { hasHidden, HIDDEN_CLASS } from "./hidden.ts";
 import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 import { ICON_FILES, iconProblems } from "./icon.ts";
+import { screenProblems } from "./screens.ts";
 import { eventDataDeclProblem, ownValuesProblem, type EventDataDecl } from "./event-data.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
@@ -225,7 +226,7 @@ export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string | null> = {
 export const KIT_FILE = "kit.css";
 // An example of each of a kit's parts, for the Components page (optional).
 export const KIT_PARTS_FILE = "parts.json";
-export type KitPart = { name: string; title: string; use?: string; html: string };
+export type KitPart = { name: string; title: string; use?: string; for?: "items"; html: string };
 export const experienceFile = (id: string): string => `experiences/${id}.js`;
 // Issue #324: titles an experience may not take, in any case: the names of
 // the app's own detail tab and list view mode.
@@ -1291,6 +1292,8 @@ function checkManifest(m: Manifest, add: Add): void {
   m.layout?.lists?.forEach((l, i) => {
     if (m.layout!.lists!.findIndex((o) => o.kind === l.kind) !== i) add("manifest.layout", F, `/layout/lists/${i}/kind`, `${l.kind} is listed twice`);
   });
+
+  if (m.layout?.screens !== undefined) for (const p of screenProblems(m.layout.screens, (s) => (s.length > 40 ? "a heading has at most 40 characters" : menuLabelProblem(s)))) add("manifest.screens", F, `/layout/screens${p.path}`, p.message);
 
   // Issue #296: experience frames. Ids are unique, a kind is named exactly
   // where the mount is about a kind, and the mount's read scope is held.

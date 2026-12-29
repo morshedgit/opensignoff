@@ -7,7 +7,8 @@
 // This module has no DOM dependency, so `node --test` can render a whole page
 // and inspect the tree.
 
-import type { CardContent } from "./client.ts";
+import type { PieceItem } from "../../contract/v0/screens.ts";
+import type { CardContent, CardNode } from "./client.ts";
 
 export type FormValues = Record<string, string | boolean>;
 // Issue #262: the file chosen in each file input that has one, by name.
@@ -40,6 +41,9 @@ export type VElement = {
   readonly children: readonly VNode[];
   // Issue #301: only on the node pluginCard makes, the card it draws.
   readonly card?: CardContent;
+  // Only on a screen of the app (arrange.ts): its pieces, which an active
+  // layout may arrange. Never drawn from here.
+  readonly screen?: { readonly id: string; readonly pieces: Readonly<Record<string, Child>>; readonly items?: Readonly<Record<string, readonly PieceItem[]>> };
 };
 
 export type VText = { readonly kind: "text"; readonly text: string };
@@ -168,8 +172,14 @@ export function pluginCard(content: CardContent, open: string, fallback: readonl
   if (!open.startsWith("#/store/")) throw new Error("shell: a card opens a thing of the store");
   return { kind: "el", tag: "os-card", attrs: { href: open }, on: {}, children: flatten(fallback), card: content };
 }
+// A piece of an app screen drawn with a component of the design kit
+// (arrange.ts): the app's own words in the kit's template, in a shadow root
+// like a plugin's card. `fallback`: the app's own drawing of the piece.
+export function partCard(nodes: readonly CardNode[], css: string, fallback: Child): VElement {
+  return { kind: "el", tag: "os-part", attrs: {}, on: {}, children: flatten([fallback]), card: { nodes, css } };
+}
 export function cardContent(node: VElement): CardContent | undefined {
-  return node.tag === "os-card" ? node.card : undefined;
+  return node.tag === "os-card" || node.tag === "os-part" ? node.card : undefined;
 }
 
 // href and src: only http(s) URLs and same-origin absolute paths. Anything

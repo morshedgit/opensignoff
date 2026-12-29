@@ -25,6 +25,7 @@ import { CONTACT_LIST_MAX, KernelApiError, type ContactMounts, type ContactDelet
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
+import { screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type ContactsOptions = {
@@ -228,21 +229,19 @@ export class ContactsView {
     const owner = me.role === "owner";
     this.#me = me;
     if (tab === "suppressed") return this.#suppressed(owner);
-    const body: Child = await this.#people();
+    const body = await this.#people();
     const st = this.#status;
-    return h(
-      "section",
-      { class: "contacts", id: "contacts" },
-      h("h1", {}, "Contacts"),
-      h("p", { class: "muted" }, "Everyone you, your plugins and your forms have added. Every area of the app uses the same people."),
-      st
+    return screen("contacts", { class: "contacts", id: "contacts" }, {
+      title: h("h1", {}, "Contacts"),
+      intro: h("p", { class: "muted" }, "Everyone you, your plugins and your forms have added. Every area of the app uses the same people."),
+      _status: st
         ? st.kind === "error"
           ? errorBox(st.title ?? "That did not work.", st.messages)
           : // "found" is not a success: a plain notice, without the "ok" mark.
             h("div", { class: st.kind === "ok" ? "notice ok" : "notice", role: "status", id: "contacts-status" }, st.messages.join(" "), st.open ? [" ", h("a", { href: contactHref(st.open), id: st.kind === "ok" ? "contact-added-open" : "contact-found-open" }, "Open the contact")] : null)
         : null,
-      h("div", { id: "contacts-people" }, body),
-    );
+      ...body,
+    }, { build: (p) => [p.title, p.intro, p._status, h("div", { id: "contacts-people" }, p.add, p.search, p.filters, p.list)] });
   }
 
   // Everyone the business must not email: addresses that bounced or complained,
@@ -252,21 +251,18 @@ export class ContactsView {
     const head = [h("h1", {}, "Suppressed"), h("p", { class: "muted" }, "People who get no marketing from you, whatever a plugin tries to send.")];
     if (!owner) return h("section", { class: "contacts", id: "contacts" }, head, h("p", { class: "muted" }, "Only an Owner can see this list, because it holds addresses. A contact's own page says whether its address is on it."));
     const [check, bounced, deleted] = await Promise.all([this.#doNotContact(), this.#suppressions.body(), this.#deletions()]);
-    return h(
-      "section",
-      { class: "contacts", id: "contacts" },
-      head,
-      h("div", { id: "contacts-do-not-contact" }, check),
-      h("h2", {}, "Bounced or marked as spam"),
-      h("div", { id: "suppressions" }, bounced),
-      h("h2", {}, "Deleted on request"),
-      h("div", { id: "contacts-deletions" }, deleted),
-    );
+    return screen("suppressed", { class: "contacts", id: "contacts" }, {
+      title: head[0],
+      intro: head[1],
+      check: h("div", { id: "contacts-do-not-contact" }, check),
+      bounced: [h("h2", {}, "Bounced or marked as spam"), h("div", { id: "suppressions" }, bounced)],
+      deleted: [h("h2", {}, "Deleted on request"), h("div", { id: "contacts-deletions" }, deleted)],
+    });
   }
 
   // People: every role. The search asks the kernel, which looks through
   // every contact; the list itself holds the most recently changed ones.
-  async #people(): Promise<Child> {
+  async #people(): Promise<{ add: Child; search: Child; filters: Child; list: Child }> {
     // This draws the list for the text in the box. A search that waits for
     // a pause, or whose answer is still out, has nothing left to show.
     this.#stopPause();
@@ -280,7 +276,7 @@ export class ContactsView {
       results = this.#noResults(err);
     }
     // The box is drawn after the answer, with what it holds by then.
-    return [this.#adding ? this.#addForm() : null, this.#searchBar(), this.#filterBar(mounts), results];
+    return { add: this.#adding ? this.#addForm() : null, search: this.#searchBar(), filters: this.#filterBar(mounts), list: results };
   }
 
   // The search box, with "Add a contact" beside it (under it on a phone).

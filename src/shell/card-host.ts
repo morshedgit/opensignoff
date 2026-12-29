@@ -72,7 +72,9 @@ export function buildCard(nodes: readonly CardNode[], parent: Parent, doc: Doc, 
 // the card that is not on one of its links opens the thing (`open`); the
 // card's own links work as links. Null when the browser has no shadow DOM or
 // the card does not pass the checks, so the caller shows its text card.
-export function cardHost(content: CardContent, open: () => void, doc: Doc): Element | null {
+// `part`: a component of the design kit with the app's own words, on one of
+// its screens: it opens nothing and is as tall as it needs.
+export function cardHost(content: CardContent, open: () => void, doc: Doc, part = false): Element | null {
   const host = doc.createElement("div") as Element & { attachShadow?: (o: { mode: "closed" }) => ShadowRoot };
   if (typeof host.attachShadow !== "function") return null;
   const root = host.attachShadow({ mode: "closed" });
@@ -89,7 +91,7 @@ export function cardHost(content: CardContent, open: () => void, doc: Doc): Elem
     (root as ShadowRoot & { adoptedStyleSheets: CSSStyleSheet[] }).adoptedStyleSheets = sheets;
   }
   if (!buildCard(content.nodes, root, doc)) return null;
-  host.setAttribute("class", "slot-card");
+  host.setAttribute("class", part ? "slot-card slot-part" : "slot-card");
   root.addEventListener("click", (event) => {
     const t = event.target as { closest?: (s: string) => unknown } | null;
     if (t && typeof t.closest === "function" && t.closest("a[href], summary")) return;
@@ -100,7 +102,7 @@ export function cardHost(content: CardContent, open: () => void, doc: Doc): Elem
   // containment in shell.css), so it cannot cover the next card or take its
   // clicks.
   const frame = doc.createElement("div");
-  frame.setAttribute("class", "slot-card-frame");
+  frame.setAttribute("class", part ? "slot-card-frame slot-part-frame" : "slot-card-frame");
   frame.appendChild(host);
   return frame;
 }
