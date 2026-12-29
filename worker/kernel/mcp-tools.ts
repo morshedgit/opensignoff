@@ -448,6 +448,7 @@ const PLAYBOOK_USE: Record<string, string> = {
   "daily-work": "Run the business with what is installed.",
   "build-a-plugin": "Add something the app can't do, or change a plugin.",
   "review-a-plugin": "Check a plugin that another agent built.",
+  "change-the-design": "Change how the app looks or where things sit, on any screen.",
   "change-the-core": "Change opensignoff itself, in its repository.",
   principles: "The ten rules a plugin is built and reviewed by.",
 };

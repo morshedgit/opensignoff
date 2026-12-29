@@ -323,7 +323,7 @@ describe("builder: contract, validate, preview, request install", () => {
   test("get_playbook: how to do each kind of work; a daily-work connection has only its own, and no building tools", async () => {
     const c = await connect(tokens.owner);
     const all = await ok(c, "get_playbook");
-    assert.deepEqual(all.playbooks.map((p: { name: string }) => p.name), ["daily-work", "build-a-plugin", "review-a-plugin", "change-the-core", "principles"]);
+    assert.deepEqual(all.playbooks.map((p: { name: string }) => p.name), ["daily-work", "build-a-plugin", "review-a-plugin", "change-the-design", "change-the-core", "principles"]);
     assert.match((await ok(c, "get_playbook", { name: "build-a-plugin" })).text, /scripts\/sandbox\.ts/);
     const made = await A.post("/mcp/tokens", { userId: owner.user.id, label: "Daily", mayBuild: false, mayApprove: true }, owner);
     assert.equal(made.body.info.mayBuild, false);
