@@ -14,8 +14,9 @@ export type ScreenDecl = {
   title: string;
   // Asked before anyone is signed in: its arrangement is public.
   public?: true;
-  // A decision: no headings of the layout's own, so nothing but the app's
-  // words stands beside what is decided.
+  // A decision, or who gets in and what runs: no headings of the layout's
+  // own, so nothing but the app's words stands there. Elsewhere a heading is
+  // marked as the plugin's.
   plain?: true;
   // Its pieces, by id. `items`: a list of short lines a kit component can
   // draw (`as`).
@@ -32,8 +33,8 @@ export const SCREENS: Readonly<Record<string, ScreenDecl>> = {
   recover: { title: "Recover a sign-in", public: true, plain: true, pieces: { title, intro: p("What it does", "show"), form: p("The form", "show"), links: p("Back to sign in", "reach") } },
   authorize: { title: "Allow an AI app", plain: true, pieces: { title: p("The question", "top"), facts: p("Which app, and what it gets", "top"), decision: p("Allow or deny", "show") } },
   approval: { title: "One approval", plain: true, pieces: { ask: p("What happens, to whom and how many", "top"), risks: p("What is new or risky", "top"), content: p("What goes out", "show"), decision: p("The buttons", "show"), details: p("Everything else", "reach") } },
-  approvals: { title: "Approvals", pieces: { title, tabs: p("Waiting, all, asked by you", "show"), list: p("The approvals", "show"), more: p("Show more", "reach") } },
-  home: { title: "Home", pieces: { title, tabs: p("Today and Activity", "reach"), waiting: p("Waiting for a decision", "show"), failures: p("Approved, but failed", "show"), sends: p("Messages sent today", "free", true), plugins: p("Cards from plugins", "free", true) } },
+  approvals: { title: "Approvals", plain: true, pieces: { title, tabs: p("Waiting, all, asked by you", "show"), list: p("The approvals", "show"), more: p("Show more", "reach") } },
+  home: { title: "Home", plain: true, pieces: { title, tabs: p("Today and Activity", "reach"), waiting: p("Waiting for a decision", "show"), failures: p("Approved, but failed", "show"), sends: p("Messages sent today", "free", true), plugins: p("Cards from plugins", "free", true) } },
   activity: { title: "Activity", pieces: { title, tabs: p("Today and Activity", "reach"), intro, list: p("What ran", "show") } },
   contacts: { title: "Contacts", pieces: { title, intro, add: p("The form to add a contact", "show"), search: p("Search and Add a contact", "show"), filters: p("Filters", "reach"), list: p("The people", "show") } },
   contact: { title: "One contact", pieces: { title: p("The name", "show"), details: p("Email, phone and Edit", "show"), fields: p("Details plugins keep", "free", true), actions: p("What plugins can do", "reach"), consent: p("Marketing consent", "show"), delete: p("Delete on request", "reach") } },
@@ -41,17 +42,17 @@ export const SCREENS: Readonly<Record<string, ScreenDecl>> = {
   media: { title: "Media", pieces: { title, intro, upload: p("Add a file", "reach"), filters: p("Search and filters", "show"), files: p("The files and the open one", "show") } },
   list: { title: "A list a plugin keeps", pieces: { title: p("The title and New", "show"), tabs: p("Lists that belong together", "show"), numbers: p("Its numbers", "free"), items: p("The items", "show") } },
   item: { title: "One item of a plugin", pieces: { main: p("The item, its state, Save and Delete", "show"), related: p("Related records", "free"), uses: p("What it uses", "free"), usedby: p("What uses it", "free") } },
-  plugins: { title: "Plugins", pieces: { title, list: p("The plugins", "show"), add: p("Add a plugin", "reach"), kept: p("Data of removed plugins", "reach") } },
-  catalog: { title: "Catalog", pieces: { title, intro, list: p("The plugins to add", "show") } },
-  plugin: { title: "One plugin", pieces: { title: p("Its name and whether it works", "show"), about: p("What it does", "free"), places: p("Where its things are", "free"), tabs: p("Its pages", "show"), page: p("Its settings", "show"), setup: p("Its keys and website", "show"), manage: p("Permissions, log and Uninstall", "reach") } },
+  plugins: { title: "Plugins", plain: true, pieces: { title, list: p("The plugins", "show"), add: p("Add a plugin", "reach"), kept: p("Data of removed plugins", "reach") } },
+  catalog: { title: "Catalog", plain: true, pieces: { title, intro, list: p("The plugins to add", "show") } },
+  plugin: { title: "One plugin", plain: true, pieces: { title: p("Its name and whether it works", "show"), about: p("What it does", "free"), places: p("Where its things are", "free"), tabs: p("Its pages", "show"), page: p("Its settings", "show"), setup: p("Its keys and website", "show"), manage: p("Permissions, log and Uninstall", "reach") } },
   business: { title: "Business", pieces: { title, intro, identity: p("Name and address", "show"), sender: p("Where emails come from", "show"), senders: p("Other senders", "reach") } },
   sending: { title: "Sending limits", pieces: { title, today: p("Sent today, and the limit", "show"), limits: p("The limits", "show"), history: p("Who changed what", "free") } },
   appearance: { title: "Appearance", pieces: { title, choices: p("Light or dark, theme and layout", "show"), more: p("Themes and components", "reach"), developer: p("The design kit", "reach") } },
-  team: { title: "Team", pieces: { title, people: p("The people", "show"), invite: p("Invite someone", "reach") } },
-  "sign-in-settings": { title: "Sign-in", pieces: { title, intro, passwords: p("Passwords", "show"), providers: p("Other ways to sign in", "show"), form: p("The provider being set up", "show"), add: p("Add another way", "reach") } },
-  "ai-apps": { title: "AI apps", pieces: { title, intro, connect: p("Connect an app", "reach"), apps: p("The connected apps", "show"), ended: p("Apps you disconnected", "free") } },
-  backups: { title: "Backups", pieces: { title, intro, health: p("The last good backup, and a missed one", "show"), now: p("Back up now", "reach"), key: p("The key", "show"), place: p("Where they go", "show"), schedule: p("When they run", "show"), history: p("History", "reach"), restore: p("Restore", "reach"), keys: p("The key of your connected services", "show") } },
-  profile: { title: "Profile", pieces: { title, person: p("Who you are", "show"), ways: p("How you sign in", "show"), link: p("Link an account", "reach"), apps: p("AI apps signed in as you", "show") } },
+  team: { title: "Team", plain: true, pieces: { title, people: p("The people", "show"), invite: p("Invite someone", "reach") } },
+  "sign-in-settings": { title: "Sign-in", plain: true, pieces: { title, intro, passwords: p("Passwords", "show"), providers: p("Other ways to sign in", "show"), form: p("The provider being set up", "show"), add: p("Add another way", "reach") } },
+  "ai-apps": { title: "AI apps", plain: true, pieces: { title, intro, connect: p("Connect an app", "reach"), apps: p("The connected apps", "show"), ended: p("Apps you disconnected", "free") } },
+  backups: { title: "Backups", plain: true, pieces: { title, intro, health: p("The last good backup, and a missed one", "show"), now: p("Back up now", "reach"), key: p("The key", "show"), place: p("Where they go", "show"), schedule: p("When they run", "show"), history: p("History", "reach"), restore: p("Restore", "reach"), keys: p("The key of your connected services", "show") } },
+  profile: { title: "Profile", plain: true, pieces: { title, person: p("Who you are", "show"), ways: p("How you sign in", "show"), link: p("Link an account", "reach"), apps: p("AI apps signed in as you", "show") } },
 };
 
 // ---------------------------------------------------------------- a layout's arrangement
@@ -175,16 +176,23 @@ export function fillItems(nodes: readonly TemplateNode[], items: readonly PieceI
   };
   return nodes.flatMap((n) => one(n, null));
 }
-// Why a template cannot draw a list, or null.
+// Why a template cannot draw a list, or null. It holds no words of its own,
+// no links and no pictures: on the app's screen they would read as the app's.
 export function templateProblem(nodes: readonly TemplateNode[]): string | null {
   let each = 0;
   let title = 0;
+  let own = false;
   const walk = (n: TemplateNode, inside: boolean): void => {
-    if (typeof n === "string") return void (inside && n.includes("{{title}}") && title++);
+    if (typeof n === "string") {
+      if (!/^[\s·•,.:;()|/–—-]*$/.test(n.replace(SLOT, ""))) own = true;
+      return void (inside && n.includes("{{title}}") && title++);
+    }
+    if (n[0] === "a" || n[0] === "img" || n[1].some(([k]) => k !== "class")) own = true;
     const here = n[1].some(([k, v]) => k === "class" && v.split(/\s+/).includes("each"));
     if (here && !inside) each++;
     n[2].forEach((c) => walk(c, inside || here));
   };
   nodes.forEach((n) => walk(n, false));
+  if (own) return "it holds only {{title}}, {{text}} and {{when}}, with no words, links, pictures or attributes of its own besides class";
   return each !== 1 ? "one element has the class each: it is drawn once per line" : title ? null : "the element with the class each shows {{title}}";
 }

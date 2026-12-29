@@ -81,16 +81,41 @@ export function askOf(a: ShellApproval): Ask {
       if (!p.on && num(p.leftOut)) risks.push({ text: `${count(p.leftOut, "person has", "people have")} no email address and ${num(p.leftOut) === 1 ? "is" : "are"} left out.` });
       if (!p.on && num(p.missing)) risks.push({ text: `${count(p.missing, "person", "people")} in the audience no longer ${num(p.missing) === 1 ? "exists" : "exist"} and ${num(p.missing) === 1 ? "is" : "are"} skipped.` });
       const agreed = p.purpose === "marketing" ? "Only people who agreed to marketing get it. " : "";
-      if (p.on && isObj(p.flow)) return { line: [`Up to ${count(p.flow.maxEmails, "email")} to each person, each time ${when(p.on)}. `, from(p.sender), agreed, "It runs until you withdraw it."], risks };
+      if (isObj(p.sender) && p.sender.replyTo && p.sender.replyTo !== p.sender.address) risks.push({ text: `Replies go to ${one(p.sender.replyTo)}.` });
+      const tracked = [p.trackOpens === true ? "opens" : "", p.trackClicks === true ? "clicks" : ""].filter(Boolean).join(" and ");
+      if (tracked) risks.push({ text: `It records ${tracked}.` });
+      const flow = isObj(p.flow) ? p.flow : null;
+      if (p.on && flow) return { line: [`Up to ${count(flow.maxEmails, "email")} to each person${num(flow.maxDays) ? `, over up to ${count(flow.maxDays, "day")}` : ""}, each time ${when(p.on)}. You see every email below. `, from(p.sender), agreed, "It runs until you withdraw it."], risks };
+      risks.push({ text: "The plugin writes each person's email. You see examples, not every one." });
       if (p.on) return { line: ["One email to that person each time. ", from(p.sender), agreed, "It goes on until you withdraw it."], risks };
-      return { line: [from(p.sender), agreed, "Each person gets it once, after you approve."], risks };
+      return { line: [from(p.sender), agreed, "Once you approve, the plugin may send it to each person once. Changing it ends your approval."], risks };
     }
     case "share_item":
       return { line: "Anyone with a link can download the files shown here, as they are now.", risks: [{ text: `The plugin ${who} decides who gets a link.` }] };
     case "internal_item":
-      return { line: [from(p.sender), `At most ${count(p.perDay, "email")} a day. It goes on until you withdraw it.`], risks: typeof (p as { senderChanged?: unknown }).senderChanged === "string" ? [{ text: one((p as { senderChanged?: unknown }).senderChanged), bad: true }] : [] };
-    case "page_publish":
-      return { line: "Anyone can open it. It goes live exactly as shown.", risks: [...(isObj(p.replaces) ? [{ text: "It takes the place of the page that is live at this address." }] : []), ...(isObj(p.form) ? [{ text: "Whoever sends its form is added to your contacts." }] : [])] };
+      return { line: [from(p.sender), `At most ${count(p.perDay, "time")} a day, to everyone listed below. It goes on until you withdraw it.`], risks: typeof (p as { senderChanged?: unknown }).senderChanged === "string" ? [{ text: one((p as { senderChanged?: unknown }).senderChanged), bad: true }] : [] };
+    case "page_publish": {
+      const f = isObj(p.form) ? p.form : null;
+      const kept = [...(Array.isArray(f?.tags) && f.tags.length ? [`the tag ${names(f.tags as string[])}`] : []), ...(Array.isArray(f?.keep) ? (f.keep as { field?: unknown }[]).map((k) => one(k?.field)) : [])];
+      return {
+        line: "Anyone can open it. It goes live exactly as shown.",
+        risks: [
+          ...(isObj(p.replaces) ? [{ text: `It takes the place of the page that is live at this address, from the plugin ${one(p.replaces.plugin)}.` }] : []),
+          ...(f
+            ? [
+                {
+                  text: [
+                    "If it has a form, whoever sends it is added to your contacts",
+                    kept.length ? `, with ${kept.join(", ")}` : "",
+                    ". ",
+                    typeof f.consentText === "string" ? ["Ticking its box records this consent: ", theirs(f.consentText)] : "It records no consent to marketing.",
+                  ],
+                },
+              ]
+            : []),
+        ],
+      };
+    }
     case "http_send": {
       const r: Record<string, unknown> = isObj(p.request) ? p.request : {};
       return { line: "Exactly what is shown below, once.", risks: typeof r.credential === "string" ? [{ text: `It uses the key you connected as ${one(r.credential)}.` }] : [] };
@@ -109,6 +134,9 @@ export function askOf(a: ShellApproval): Ask {
       const ends = (p as { listEnds?: unknown }).listEnds;
       if (Array.isArray(ends) && ends.length) risks.push({ text: `${count(ends.length, "approved automation")} that show its lists stop.`, bad: true });
       if (Array.isArray(p.livePages) && p.livePages.length) risks.push({ text: `${count(p.livePages.length, "live page")} it published ${p.livePages.length === 1 ? "is" : "are"} taken down.` });
+      if (num(p.pendingTickets)) risks.push({ text: `${count(p.pendingTickets, "approval")} it is waiting for ${num(p.pendingTickets) === 1 ? "is" : "are"} withdrawn.` });
+      if (num(p.runningWorkflows)) risks.push({ text: `${count(p.runningWorkflows, "follow-up")} it is running ${num(p.runningWorkflows) === 1 ? "stops" : "stop"}.` });
+      if (Array.isArray(p.credentials) && p.credentials.length) risks.push({ text: `It loses what you connected: ${names(p.credentials as string[])}.` });
       if (num(p.activeSendApprovals)) risks.push({ text: `${count(p.activeSendApprovals, "approved send")} ${num(p.activeSendApprovals) === 1 ? "ends" : "end"}.` });
       return { line: p.deleteData === true ? "It stops working at once." : `It stops working at once. Its data is kept for ${Number(p.keepDays)} days, in case you add it again.`, risks };
     }
@@ -132,7 +160,19 @@ function askPlugin(p: PluginPayload): Ask {
   if (hidden) bad(`${count(hidden, "line")} of its files ${hidden === 1 ? "has" : "have"} hidden characters, which can hide code. Details show them.`);
   // What goes away or stops comes before what it may do.
   if (isObj(p.catalog) && p.catalog.replacesOwn === true) bad("It replaces your own version. Changes made in this workspace are lost.");
-  if (!upgrade && isObj(p.keptData)) (p.keptData.choice === "restore" ? add : bad)(p.keptData.choice === "restore" ? "It gets back the data kept from last time." : "The data kept from last time is deleted.");
+  if (!upgrade && isObj(p.keptData)) {
+    const k = p.keptData;
+    const gone = k.exists === false;
+    if (k.choice === "restore") {
+      if (gone) add("The data kept from last time is gone, so it starts empty.");
+      else add("It gets back the data kept from last time, with every record in it.");
+      if (k.exists === true && k.sameCode !== true) bad("Its code is different from the plugin that kept that data, and it would read and change all of it.");
+      const missed = isObj(k.missedDeletions) ? num(k.missedDeletions.count) : 0;
+      if (missed) bad(`${count(missed, "person", "people")} you deleted on request may be in that data, and would come back.`);
+    } else if (k.choice === "clean") {
+      if (!gone) bad("The data kept from last time is deleted. This can't be undone.");
+    } else if (k.exists === true) bad("Data from last time is kept, and this request doesn't say whether to use or delete it.");
+  }
   if (upgrade && Array.isArray(p.usesLosses) && p.usesLosses.length) bad(`${p.usesLosses.map((u) => one(u.displayName ?? u.plugin)).join(", ")} ${p.usesLosses.length === 1 ? "loses" : "lose"} something they get from it.`);
   const ends = upgrade ? p.listEnds : undefined;
   if (Array.isArray(ends) && ends.length) bad(`${count(ends.length, "approved automation")} that show its lists stop.`);
@@ -146,24 +186,40 @@ function askPlugin(p: PluginPayload): Ask {
   if (c.addedWebsite) add("Read one website that you name");
   if (c.addedCredentials.length) add(`Use a key you connect: ${names(c.addedCredentials)}`);
   if (c.changedCredentials.length) bad(`Send a key you connected somewhere new, or in a new way: ${names(c.changedCredentials)}`);
-  if (upgrade && c.addedSubscriptions.length) add(`Be told about more: ${names(c.addedSubscriptions)}`);
+  if (c.addedSubscriptions.length) add(`Be told about: ${names(c.addedSubscriptions)}`);
   if (c.changedFields.length) add(`Keep on each contact: ${names(c.changedFields)}`);
   if (c.changedFileFields.length) add(`Keep on each file: ${names(c.changedFileFields)}`);
   if (c.widenedRoles.length) bad(`Let more of your team run: ${names(c.widenedRoles)}`);
   if (c.loosenedEvents.length) bad(`Share with more plugins: ${names(c.loosenedEvents)}`);
   const stored = upgrade && (c.report as { changedStore?: boolean }).changedStore === true;
   if (stored) add("What it keeps in the app, or when it may ask to send, changed. Details say how.");
-  if (upgrade && c.needsConsent && !risks.length) add("Something in it needs your yes. Details say what.");
   const before = c.before;
-  if (m?.theme && !before?.theme) add("Change the app's colours and fonts for everyone");
-  if (m?.kit === "app" && before?.kit !== "app") add("Change how the app's cards, buttons and other parts look");
-  if (m?.layout && JSON.stringify(m.layout) !== JSON.stringify(before?.layout)) add(m.layout.screens ? "Rearrange the app's screens and menu" : "Rearrange the menu and Home");
+  const was = (v: unknown) => JSON.stringify(v ?? null);
+  // Its own code on the app's screens: each new or changed one.
+  const old = before?.experiences ?? [];
+  const screens = (m?.experiences ?? []).filter((e) => was(old.find((o) => o.id === e.id)) !== was(e));
+  if (screens.length) add([`${upgrade ? "New or changed" : "Show"} screens of its own inside the app: `, screens.map((e, i) => [i ? ", " : "", theirs(e.title)])]);
+  if (upgrade && screens.length === 0 && (m?.experiences ?? []).some((e) => p.installed[`experiences/${e.id}.js`] !== p.next[`experiences/${e.id}.js`])) add("The code of its own screens inside the app changed");
+  // Values it says no visitor typed may stand in an email's subject.
+  const makes = (x: typeof m) => (x?.events?.emits ?? []).flatMap((e) => (typeof e === "object" && e !== null ? ((e as { ownValues?: string[] }).ownValues ?? []).map((n) => `${(e as { type: string }).type}: ${n}`) : []));
+  const values = makes(m).filter((x) => !makes(before).includes(x));
+  if (values.length) (upgrade ? bad : add)(`Say these values are its own, so they may stand in an email's subject: ${names(values)}`);
+  if (m?.theme && was(m.theme) !== was(before?.theme)) {
+    add("Change the app's colours and fonts for everyone");
+    const google = m.theme.fonts?.google ?? [];
+    if (google.length && was(google) !== was(before?.theme?.fonts?.google)) add(`Load fonts from Google for everyone who opens the app: ${names(google)}`);
+  }
+  const css = (b: Record<string, unknown> | null) => was([b?.["kit.css"], b?.["parts.json"]]);
+  if (m?.kit && (m.kit !== before?.kit || css(upgrade ? p.installed : null) !== css(p.next))) add(m.kit === "app" ? "Change how the app's cards, buttons and other parts look" : "Change how what plugins draw looks");
+  if (m?.layout && was(m.layout) !== was(before?.layout)) add(m.layout.screens ? "Rearrange the app's screens and menu" : "Rearrange the menu and Home");
+  if (upgrade && c.needsConsent && !risks.length) add("Something in it needs your yes. Details say what.");
   const r = isObj(p.review) ? p.review : null;
-  const concerns = r && Array.isArray(r.concerns) ? r.concerns.length : 0;
-  const review = r ? `The AI's review: ${concerns ? `${count(concerns, "concern")} left, see Details` : "no concerns left"}. ` : isObj(p.catalog) ? "It comes with this app's catalog. " : "No review came with it. ";
-  const said = c.before?.version && upgrade ? `You have ${one(c.before.version)}. ` : "";
+  const concerns = r && Array.isArray(r.concerns) ? r.concerns : [];
+  for (const x of concerns) add(["The AI's review says: ", h("span", { class: "plugin-text inline", title: "Written by the AI that asked" }, one(x.concern))]);
+  const review = r ? `The AI's review: ${concerns.length ? `${count(concerns.length, "concern")} left. ` : "no concerns left. "}` : isObj(p.catalog) ? "It comes with this app's catalog. " : "No review came with it. ";
+  const said = before?.version && upgrade ? `You have ${one(before.version)}. ` : "";
   return {
-    line: [said, review, r && r.sawPictures === false ? "The reviewer did not see its screens. " : "", upgrade && !risks.length ? "It asks for nothing new." : ""],
+    line: [said, review, r && r.sawPictures === false ? "The reviewer did not see its screens. " : "", upgrade && !risks.length ? "Its code changed. It asks for no new permissions." : ""],
     ...(risks.length ? { heading: upgrade ? "New in this version" : "What it may do" } : {}),
     risks,
   };

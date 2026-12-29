@@ -53,7 +53,8 @@ export class HomeView {
       { title: h("h1", {}, "Home"), tabs: homeTabs("today"), waiting, sends: sends.node, failures, plugins: plugin.length ? h("div", { class: "card-grid" }, plugin.map((p) => p.node)) : null },
       {
         build: (p) => [p.title, p.tabs, h("div", { class: "card-grid" }, p.waiting, p.sends, p.failures, plugin.map((x) => x.node))],
-        items: { sends: sends.item ? [sends.item] : [], plugins: plugin.flatMap((p) => (p.item ? [p.item] : [])) },
+        // One that failed says so only in the app's own drawing.
+        items: { ...(sends.item ? { sends: [sends.item] } : {}), ...(plugin.every((p) => p.item) ? { plugins: plugin.map((p) => p.item!) } : {}) },
       },
     );
   }

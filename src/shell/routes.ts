@@ -554,10 +554,12 @@ export class Shell {
   }
 
   // The sign-in form with a button per sign-in provider (issue #375).
-  // How the active layout arranges the app's screens (arrange.ts).
+  // How the active layout arranges the app's screens (arrange.ts), and the
+  // folds it made that the person opened or closed.
+  readonly #layoutFolds = new Map<string, boolean>();
   #look(): Look | null {
     const a = this.#nav?.data.appearance;
-    return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, css: a.components?.css } : null;
+    return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, css: a.components?.css, folds: this.#layoutFolds } : null;
   }
 
   // The same for the pages before sign-in, which ask the kernel for it.

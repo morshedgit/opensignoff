@@ -8,10 +8,17 @@
 // - colours: only the theme's. Text takes a text colour and a background a
 //   background colour, and the theme's check keeps those readable together.
 //   The primary button's pair stays the theme's own.
-// - sizes, padding and gaps: a token, or a length within limits.
-// - ::before and ::after: a small empty mark, such as a status's dot.
+// - sizes, padding and gaps: a token, or a length within limits, tighter for
+//   a small part such as a status, so none can push out what is beside it.
+// - selectors: only the kit's own class names, how a part stands (primary,
+//   bad) and elements, so a rule can't aim at one of the app's own places.
+// - the one mark is a status's dot (.kit-status::before).
+// What a colour means (good, wait, bad, the primary button) stays the
+// theme's: shell.css sets those itself, outside every layer.
 //
-// The input passed sanitizeCss, so its grammar is known. Pure. The build
+// The input passed sanitizeCss. Strings and comments are taken out first, so
+// a brace inside one can't end a rule; what is left is rebuilt from checked
+// pieces, never copied. Pure. The build
 // runs it on the catalog's kit too (scripts/build-shell.ts), so the app's
 // own look and that kit are one source.
 
@@ -66,23 +73,32 @@ const each = (v: string, max: number, ok: (p: string) => boolean) => {
   const p = parts(v);
   return p.length > 0 && p.length <= max && p.every(ok);
 };
-const space = (v: string) => length(v, 0, 48, "space-xs|space-sm|space-md|space-lg|space-xl|cell-pad");
+// How much room a part may take: its largest text and padding, and the tokens
+// that stay within them.
+type Limits = { font: number; fonts: string; pad: number; pads: string };
+const SMALL_FONTS = "size-xs|size-sm|size-base|size-lg";
+const TEXT_PART: Limits = { font: 20, fonts: SMALL_FONTS, pad: 48, pads: "space-xs|space-sm|space-md|space-lg|space-xl|cell-pad" };
+const TITLE: Limits = { ...TEXT_PART, font: 40, fonts: `${SMALL_FONTS}|size-xl|size-xxl` };
+const CONTROL: Limits = { ...TEXT_PART, pad: 28, pads: "space-xs|space-sm|space-md|space-lg|cell-pad" };
+const TAG: Limits = { font: 16, fonts: "size-xs|size-sm|size-base", pad: 16, pads: "space-xs|space-sm|cell-pad" };
+const LIMITS: Record<string, Limits> = { "kit-title": TITLE, "kit-number": TITLE, "kit-numbers": TITLE, "kit-glance-title": TITLE, "kit-status": TAG, "kit-button": CONTROL, "kit-input": CONTROL, "kit-tab": CONTROL };
+const space = (v: string, l: Limits = TEXT_PART) => length(v, 0, l.pad, l.pads);
 const line = (v: string) => length(v, 0, 6, "none") || re(STYLE).test(v) || LINE.test(v);
 const num = (v: string, min: number, max: number) => /^-?\d*\.?\d+$/.test(v) && Number(v) >= min && Number(v) <= max;
 
-const LOOK: Record<string, (v: string) => boolean> = {
+const LOOK: Record<string, (v: string, l: Limits) => boolean> = {
   color: (v) => COLOR.test(v),
   "background-color": (v) => BACKGROUND.test(v),
   "font-family": (v) => re(T("font|font-heading|font-mono")).test(v),
-  "font-size": (v) => length(v, 11, 40, "size-xs|size-sm|size-base|size-lg|size-xl|size-xxl"),
+  "font-size": (v, l) => length(v, 11, l.font, l.fonts),
   "font-weight": (v) => v === "normal" || v === "bold" || num(v, 300, 900),
   "font-style": (v) => v === "normal" || v === "italic",
   "font-variant-numeric": (v) => v === "normal" || v === "tabular-nums",
   "line-height": (v) => num(v, 1, 2),
   "letter-spacing": (v) => v === "normal" || re(T("tracking-heading|tracking-body")).test(v) || (/^-?\d*\.?\d+em$/.test(v) && num(v.slice(0, -2), -0.05, 0.15)),
   "text-transform": (v) => ["none", "uppercase", "lowercase", "capitalize"].includes(v),
-  padding: (v) => each(v, 4, space),
-  gap: (v) => each(v, 2, space),
+  padding: (v, l) => each(v, 4, (p) => space(p, l)),
+  gap: (v, l) => each(v, 2, (p) => space(p, l)),
   "row-gap": space,
   "column-gap": space,
   border: (v) => each(v, 3, line),
@@ -97,21 +113,34 @@ for (const s of ["top", "right", "bottom", "left"]) {
   LOOK[`border-${s}`] = LOOK.border;
 }
 
-// What a mark may also set: its size, and any of the theme's colours.
-const small = (v: string) => length(v, 0, 24, "none");
-const MARK: Record<string, (v: string) => boolean> = {
-  ...LOOK,
-  content: (v) => v === '""' || v === "''",
-  display: (v) => ["none", "block", "inline-block"].includes(v),
+// The status's dot: small, in the line of the word, in a colour of the theme.
+const small = (v: string) => length(v, 0, 12, "none");
+const MARK: Record<string, (v: string, l: Limits) => boolean> = {
+  content: (v) => v === '""',
+  display: (v) => ["none", "inline-block"].includes(v),
   flex: (v) => v === "none",
   width: small,
   height: small,
+  "border-radius": LOOK["border-radius"],
   "background-color": (v) => LINE.test(v),
 };
+const DOT = /^\.kit-status(?:\.(?:good|wait|bad))?::before$/;
 
 type Rule = { selectors: string[]; body: [string, string][] };
 const squeeze = (s: string) => s.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
-const NAMED = /^\.kit-[a-z][a-z0-9-]*/;
+// A selector: the kit's classes, how a part stands, elements, and the states
+// of a control. No other class, id, attribute or function.
+const STANDS = "primary|danger|small|big|good|wait|bad|active";
+const CLASS = `\\.(?:kit-[a-z][a-z0-9-]{0,39}|${STANDS})`;
+const STATE = "(?::(?:hover|active|focus-visible|first-child|last-child))";
+const COMPOUND = `(?:[a-z][a-z0-9]{0,9}(?:${CLASS})*|(?:${CLASS})+)${STATE}*`;
+const SELECTOR = new RegExp(`^${CLASS}(?:${CLASS})*${STATE}*(?: ?[>+~ ] ?${COMPOUND})*$`);
+const MEDIA = /^@media [a-z0-9 ():,.<>=-]{1,120}$/i;
+// The part a selector is about: the last kit class in it.
+const limitsOf = (sel: string): Limits => {
+  const last = sel.match(/\.kit-[a-z][a-z0-9-]*/g)?.at(-1)?.slice(1) ?? "";
+  return LIMITS[last] ?? TEXT_PART;
+};
 
 function rules(css: string): string {
   let out = "";
@@ -128,7 +157,7 @@ function rules(css: string): string {
     if (prelude.startsWith("@")) {
       // Only a rule for a width or for less motion; one that tests what the
       // browser can do is a plugin's matter.
-      const inner = prelude.toLowerCase().startsWith("@media") ? rules(body) : "";
+      const inner = MEDIA.test(prelude) ? rules(body) : "";
       if (inner) out += `${prelude} {\n${inner}}\n`;
       continue;
     }
@@ -140,10 +169,11 @@ function rules(css: string): string {
 
 function rule(prelude: string, body: string): Rule | null {
   const list = splitTop(prelude);
-  if (!list.every((s) => NAMED.test(s) && !s.includes("#"))) return null;
-  const marks = list.filter((s) => s.includes("::"));
-  if (marks.length && (marks.length !== list.length || !marks.every((s) => /^[^:]*(?::[a-z-]+)*::(before|after)$/.test(s)))) return null;
-  const allow = marks.length ? MARK : LOOK;
+  const dot = list.every((s) => DOT.test(s));
+  if (!dot && !list.every((s) => SELECTOR.test(s))) return null;
+  const allow = dot ? MARK : LOOK;
+  // A rule for several parts keeps to the tightest of them.
+  const limits = list.map(limitsOf).reduce((a, b) => (b.pad < a.pad || (b.pad === a.pad && b.font < a.font) ? b : a));
   const kept: [string, string][] = [];
   for (const d of body.split(";")) {
     const at = d.indexOf(":");
@@ -151,7 +181,7 @@ function rule(prelude: string, body: string): Rule | null {
     let prop = d.slice(0, at).trim().toLowerCase();
     const value = squeeze(d.slice(at + 1));
     if (prop === "background") prop = "background-color";
-    if (Object.hasOwn(allow, prop) && allow[prop](value)) kept.push([prop, value]);
+    if (Object.hasOwn(allow, prop) && allow[prop](value, limits)) kept.push([prop, value]);
   }
   return kept.length ? { selectors: list, body: kept } : null;
 }
@@ -173,5 +203,5 @@ function splitTop(s: string): string[] {
 }
 
 export function appLook(css: string): string {
-  return rules(css.replace(/\/\*[\s\S]*?\*\//g, " "));
+  return rules(css.replace(/\/\*[\s\S]*?\*\/|"[^"\n]*"|'[^'\n]*'/g, (m) => (m[0] === "/" ? " " : m.length === 2 ? '""' : '"-"')));
 }

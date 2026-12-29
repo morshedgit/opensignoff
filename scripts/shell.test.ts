@@ -673,7 +673,7 @@ describe("approval inbox", () => {
     const { shell } = await setup();
     const inbox = await openAll(shell, "#/approvals");
     const said = findAll(inbox, (e) => (e.attrs.class ?? "") === "ask-risks").map(textContent);
-    assert.ok(said.includes("New in this versionRun its own scheduled follow-ups") || said.some((s) => s.startsWith("New in this version")), said.join(" | "));
+    assert.ok(said.includes("New in this versionRead contact history"), said.join(" | "));
   });
 
   // Issue #168 (contract 0.4).
@@ -4667,7 +4667,7 @@ describe("summary first (issue #260)", () => {
     lead((e) => e.tag === "iframe" && e.attrs.src === `/api/approvals/${id}/samples`, "the samples frame");
     assert.match(byTag(card, "iframe")[0].attrs.class, /large/);
     lead((e) => e.attrs.id === `ask-${id}`, "what it does and from whom");
-    assert.equal(textContent(byId(card, `ask-${id}`)), "From Sara <sara@example.com>. Only people who agreed to marketing get it. Each person gets it once, after you approve. Asked by the plugin event-checkin.");
+    assert.equal(textContent(byId(card, `ask-${id}`)), "From Sara <sara@example.com>. Only people who agreed to marketing get it. Once you approve, the plugin may send it to each person once. Changing it ends your approval. Asked by the plugin event-checkin.");
     lead((e) => e.attrs.id === `risks-${id}`, "the contacts left out");
     assert.match(textContent(byId(card, `risks-${id}`)), /3 people have no email address and are left out\./);
     lead((e) => e.attrs.id === `decide-${id}`, "the decision form");

@@ -210,8 +210,8 @@ export function readParts(text: string): { parts: KitPart[]; problems: string[] 
 export async function layoutParts(env: KernelEnv, a: Appearance): Promise<{ parts: Record<string, TemplateNode[]>; css: string } | null> {
   const names = new Set<string>();
   const walk = (blocks: readonly Block[]): void =>
-    blocks.forEach((b) => {
-      if (typeof b === "string") return;
+    (Array.isArray(blocks) ? blocks : []).forEach((b) => {
+      if (typeof b !== "object" || b === null) return;
       if ("piece" in b) return void names.add(b.as);
       if ("columns" in b) return b.columns.forEach(walk);
       walk(b.blocks);

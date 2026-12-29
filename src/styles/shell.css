@@ -1,4 +1,5 @@
-/* Admin shell styles. Plugins ship no CSS; every plugin page uses these.
+/* Admin shell styles. Of a plugin's CSS only a design kit's looks reach the
+   app, checked and in a layer of their own (worker/kernel/kit-look.ts).
 
    The "Studio" design (issues #207 and #210): lilac grey and plum, larger
    type, roomier spacing, soft cards, one accent colour. A menu column with
@@ -14,8 +15,7 @@
    below, with the app's own look as their values (contract/v0/theme.ts
    holds the same; a test keeps the two equal). An active theme replaces
    them from /api/theme.css (the kernel writes it from the theme's checked
-   values) and the names the rules use follow, because they point at them.
-   Plugins ship no CSS into the app. */
+   values) and the names the rules use follow, because they point at them. */
 /* The app's parts (a card, a button, a status) take their look from the
    design kit: parts.css is written by the build from the catalog's kit
    (catalog/design-kit/kit.css), and an active kit that covers the app comes
@@ -256,6 +256,9 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .notice.ok, .notice.error { padding-left: 42px; }
 /* A theme's sample on the install card (issue #259): light and dark side by side. */
 .approval-line, .decision, #appearance, .approval-line :is(h1, h2, h3, h4, button, input, select, textarea), .decision :is(button, input, select, textarea), #appearance :is(h1, h2, h3, button, select) { font-family: var(--kernel-font); letter-spacing: normal; font-variant-numeric: normal; }
+/* No kit sets these on the text of an approval. */
+.approval-line :is(p, li, dt, dd, span, strong, em, small, a, label, summary, figcaption, th, td, time) { font-family: inherit; }
+.approval-line, .approval-line * { text-transform: none; }
 .approval-line :is(code, pre, kbd), #appearance code { font-family: var(--kernel-mono); }
 .theme-logo { display: inline-block; max-height: 48px; max-width: 200px; vertical-align: middle; }
 .theme-sample { display: block; width: 100%; height: 360px; border: 1px solid var(--line); border-radius: var(--radius-s); }
@@ -357,10 +360,6 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .panel-body > .plugin-text:first-child { margin-top: 4px; }
 /* Plugin text inside a kernel line, such as a send's kind and item name in its headline. */
 .plugin-text.inline { display: inline; padding: 0 4px; margin: 0; border-width: 1px; border-radius: 4px; }
-/* Issue #331: the card fields a kind declares, on an approval's closed line. */
-.line-fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0 0; font-size: 0.9em; }
-.line-fields dt { font-weight: 600; }
-.line-fields dd { margin: 0; overflow-wrap: anywhere; }
 .email-frame.large { height: min(50vh, 520px); min-height: 320px; }
 /* Summary, Section and field groups (plugin pages, a kind's screen). */
 .components > .summary, .components > .section { grid-column: 1 / -1; }
@@ -404,10 +403,19 @@ pre.diff .skip { color: var(--muted); }
 .signin-or::before, .signin-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .signin-links { display: grid; gap: 4px; padding: 0 4px; font-size: 0.87rem; color: var(--muted); }
 .signin-links p { margin: 0; }
+/* What a colour means stays the theme's: no kit can make a failure look
+   like a success, or the words in it another colour than the rest. */
+.kit-status.good { color: var(--ok); background: var(--ok-bg); }
+.kit-status.wait { color: var(--warn); background: var(--warn-bg); }
+.kit-status.bad { color: var(--bad); background: var(--bad-bg); }
+.kit-note.good { color: var(--fg); background: var(--ok-bg); border-color: var(--ok); }
+.kit-note.wait { color: var(--fg); background: var(--warn-bg); border-color: var(--warn); }
+.kit-note.bad { color: var(--bad); background: var(--bad-bg); border-color: var(--bad); }
+.kit-note :is(p, li, strong, em, small, span) { color: inherit; }
 /* An approval: the question, a line about it, what is new or risky, what
    goes out, the buttons, and the rest folded. */
-.approval-line > summary { flex-wrap: nowrap; align-items: baseline; }
-.approval-line > summary > h2 { flex: 1; }
+.approval-line > summary { align-items: baseline; }
+.approval-line > summary > h2 { flex: 1 1 10rem; }
 .approval-line > summary > .badge { order: 2; align-self: flex-start; }
 .approval-line[open] > summary { padding-bottom: 6px; }
 .ask-line { max-width: 72ch; margin: 0 0 14px; color: var(--muted); }
@@ -422,6 +430,8 @@ pre.diff .skip { color: var(--muted); }
 /* A screen an active layout arranges (arrange.ts). */
 .arranged { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
 .arranged > *, .column > *, .arranged .piece > :last-child, .arranged .card > :last-child { margin-bottom: 0; }
+/* A heading a layout wrote: marked, so it can't pass for the app's words. */
+.theirs::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; background: var(--muted); -webkit-mask: url("./icons/puzzle.svg") center / contain no-repeat; mask: url("./icons/puzzle.svg") center / contain no-repeat; }
 .arranged .piece > :first-child { margin-top: 0; }
 .arranged .card .card, .arranged .card .table-card { box-shadow: none; }
 .columns { display: grid; gap: var(--gap); align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
