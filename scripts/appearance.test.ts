@@ -130,8 +130,6 @@ describe("a theme plugin", () => {
     assert.equal(r.headers.get("content-security-policy"), "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
     assert.match(String(r.body), /Light[\s\S]*Dark/);
     assert.match(String(r.body), /#0b5cad/);
-    const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "#cccccc" } } };
-    assert.match(String((await A.get(sample(low), staff)).body), /cannot be shown/);
     assert.match(String((await A.get(sample({ ...OCEAN, radius: "url(x)" }), staff)).body), /cannot be shown/);
     assert.equal((await A.get(sample(OCEAN))).status, 401);
   });
@@ -151,22 +149,6 @@ describe("review fixes", () => {
     const r = await A.get("/theme.css");
     assert.equal(r.headers.get("cache-control"), "public, max-age=60");
     assert.match(googleFontsHref(OCEAN) ?? "", /family=Atkinson\+Hyperlegible:wght@400&display=swap$/);
-  });
-
-  test("a symbol or redaction font is refused, in a stack or from Google Fonts", () => {
-    for (const body of ["Wingdings, sans-serif", '"Webdings"', "Symbol", "Flow Block", '"Redacted Script", serif', '"Libre Barcode 39", sans-serif']) {
-      const r = validateBundle(themeBundle("sym", { ...OCEAN, fonts: { body } }));
-      assert.ok(r.errors.some((e) => e.code === "manifest.theme" && e.path === "/theme/fonts/body"), body);
-    }
-    const g = validateBundle(themeBundle("sym", { ...OCEAN, fonts: { google: ["Flow Circular"] } }));
-    assert.ok(g.errors.some((e) => e.path === "/theme/fonts/google/0"), JSON.stringify(g.errors));
-    assert.ok(validateBundle(themeBundle("ok", { ...OCEAN, fonts: { body: '"Segoe UI Symbol", Inter, sans-serif' } })).ok, "a name that only contains Symbol is fine");
-  });
-
-  test("the sign-off card, its decision and Settings, Appearance keep the kernel's fonts, which no theme sets", () => {
-    const shell = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
-    assert.match(shell, /\.approval-line, \.decision, #appearance[^{]*\{ font-family: var\(--kernel-font\); letter-spacing: normal; font-variant-numeric: normal; \}/, "the kernel font, with normal tracking and figures (#277 review)");
-    assert.doesNotMatch(appStylesheet({ ...OCEAN, fonts: { body: "Papyrus" } }), /--kernel-/);
   });
 
   test("a layout may not name an area after the app's own sections, in any case", () => {
@@ -210,35 +192,19 @@ describe("review fixes", () => {
 });
 
 describe("contrast and types", () => {
-  test("a low-contrast theme is refused, naming the colour and the ratio", () => {
-    const low = { ...OCEAN, colors: { ...OCEAN.colors, dark: { ...OCEAN.colors.dark, muted: "#333333" } } };
-    const r = validateBundle(themeBundle("low", low));
-    assert.equal(r.ok, false);
-    const e = r.errors.find((x) => x.code === "manifest.theme-contrast");
-    assert.ok(e, JSON.stringify(r.errors));
-    assert.equal(e.path, "/theme/colors/dark/muted");
-    assert.match(e.message, /WCAG AA needs at least 4\.5:1/);
+  test("whether a theme reads well is guidance, not a check: only a value's type is", () => {
+    const c = OCEAN.colors;
+    for (const t of [{ ...OCEAN, colors: { ...c, dark: { ...c.dark, muted: "#333333" } } }, { ...OCEAN, colors: { light: c.dark, dark: c.light } }, { ...OCEAN, radius: "99px", type: { base: "2px" }, space: { md: "96px" }, tracking: { body: "0.2em" } }, { ...OCEAN, buttons: { primary: "ink" }, colors: { ...c, light: { ...c.light, warning: "#f0c000", canvas: "#7a8a99" } } }]) assert.deepEqual(validateBundle(themeBundle("own", t as ThemeDecl)).errors, []);
   });
 
-  test("values are checked by type: no url(), no selectors, no alpha colours, lengths within bounds", () => {
+  test("values are checked by type: no url(), no selectors, no alpha colours", () => {
     const bad = (patch: Record<string, unknown>) => validateBundle(themeBundle("bad", { ...OCEAN, ...patch })).errors.map((e) => e.code);
     assert.ok(bad({ radius: "url(https://example.com/x)" }).some((c) => c.startsWith("schema.")));
-    assert.ok(bad({ radius: "99px" }).includes("manifest.theme"));
-    assert.ok(bad({ type: { base: "2px" } }).includes("manifest.theme"));
     assert.ok(bad({ fonts: { body: "x; } body { display: none" } }).includes("manifest.theme"));
     assert.ok(bad({ colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "#0b1f3300" } } }).some((c) => c.startsWith("schema.")));
     assert.ok(bad({ shadows: { md: "0 0 0 9999px red" } }).includes("manifest.theme"));
     assert.ok(bad({ logo: "https://example.com/logo.png" }).some((c) => c.startsWith("schema.")));
-    assert.ok(bad({ space: { md: "96px" } }).includes("manifest.theme"));
     assert.ok(validateBundle(themeBundle("ok", OCEAN)).ok);
-  });
-
-  test("an inverted palette is refused: light mode is a light page, dark mode a dark one", () => {
-    // Passes AA everywhere, but swaps the modes, so the browser's own light
-    // controls and the app's tints would sit under light text.
-    const inverted = { ...OCEAN, colors: { light: OCEAN.colors.dark, dark: OCEAN.colors.light } };
-    const errs = validateBundle(themeBundle("inv", inverted)).errors.filter((e) => e.code === "manifest.theme-contrast");
-    assert.deepEqual(errs.map((e) => e.path).sort(), ["/theme/colors/dark/background", "/theme/colors/light/background"]);
   });
 
   test("the app's warning and diff tints follow the theme, so none is a fixed light colour under its text", () => {
@@ -346,44 +312,6 @@ describe("the rest of the skin (issue #277)", () => {
     assert.deepEqual(themeProblems(DEFAULT_THEME as unknown as ThemeDecl), []);
   });
 
-  test("a waiting colour below AA on the background or surface is refused", () => {
-    const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, warning: "#f0c000" } } };
-    const errs = validateBundle(themeBundle("low", low)).errors.filter((e) => e.code === "manifest.theme-contrast");
-    assert.deepEqual([...new Set(errs.map((e) => e.path))], ["/theme/colors/light/warning"]);
-    assert.match(errs[0].message, /warning on background in light mode has a contrast of \d\.\d\d:1/);
-  });
-
-  test("ink buttons whose pair (background on text) is below AA are refused; accent buttons are not checked for it", () => {
-    const grey = { ...OCEAN, colors: { ...OCEAN.colors, dark: { ...OCEAN.colors.dark, text: "#5a6b7c" } } };
-    const ink = validateBundle(themeBundle("ink", { ...grey, buttons: { primary: "ink" } })).errors;
-    const e = ink.find((x) => x.path === "/theme/buttons/primary");
-    assert.ok(e, JSON.stringify(ink));
-    assert.equal(e.code, "manifest.theme-contrast");
-    assert.match(e.message, /an ink button's label \(background on the hovered text colour\) in dark mode/);
-    assert.ok(!validateBundle(themeBundle("acc", grey)).errors.some((x) => x.path === "/theme/buttons/primary"));
-  });
-
-  test("the ink check is on the hovered pair, refused just below 4.5:1 and passed just above (issue #277 review)", () => {
-    const bg = OCEAN.colors.dark.background;
-    const refused = (text: string) => validateBundle(themeBundle("ink", { ...OCEAN, buttons: { primary: "ink" }, colors: { ...OCEAN.colors, dark: { ...OCEAN.colors.dark, text } } })).errors.some((x) => x.path === "/theme/buttons/primary");
-    const hex = (n: number) => `#${n.toString(16).padStart(2, "0").repeat(3)}`;
-    const ratio = (text: string) => contrast(bg, inkHover(text, bg));
-    // The lightest grey whose hovered pair is still below AA, and the next one.
-    let n = 0;
-    while (ratio(hex(n + 1)) < AA) n++;
-    assert.ok(ratio(hex(n)) < AA && ratio(hex(n + 1)) >= AA);
-    assert.equal(refused(hex(n)), true, `${hex(n)}: ${ratio(hex(n))}`);
-    assert.equal(refused(hex(n + 1)), false, `${hex(n + 1)}: ${ratio(hex(n + 1))}`);
-    // That grey reads on the background unhovered, so the old check passed it.
-    assert.ok(contrast(bg, hex(n)) >= AA);
-  });
-
-  test("the text colours must read on a canvas the theme sets", () => {
-    const dim = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, canvas: "#7a8a99" } } };
-    const errs = validateBundle(themeBundle("dim", dim)).errors.filter((e) => e.code === "manifest.theme-contrast");
-    assert.ok(errs.some((e) => /on canvas in light mode/.test(e.message)), JSON.stringify(errs));
-  });
-
   test("the new tokens are checked by type", () => {
     const codes = (patch: Record<string, unknown>) => validateBundle(themeBundle("bad", { ...OCEAN, ...patch })).errors.map((e) => e.code);
     assert.ok(codes({ mode: "auto" }).some((c) => c.startsWith("schema.")));
@@ -391,11 +319,9 @@ describe("the rest of the skin (issue #277)", () => {
     assert.ok(codes({ numbers: "oldstyle" }).some((c) => c.startsWith("schema.")));
     assert.ok(codes({ buttons: { primary: "ghost" } }).some((c) => c.startsWith("schema.")));
     assert.ok(codes({ tracking: { body: "2px" } }).some((c) => c.startsWith("schema.")));
-    assert.ok(codes({ tracking: { body: "0.2em" } }).includes("manifest.theme"));
-    assert.ok(codes({ radiusSmall: "99px" }).includes("manifest.theme"));
     assert.ok(codes({ colors: { ...OCEAN.colors, dark: { ...OCEAN.colors.dark, canvas: "red" } } }).some((c) => c.startsWith("schema.")));
     assert.equal(trackingEm("-0.05em"), -0.05);
-    assert.equal(trackingEm("0.051em"), null);
+    assert.equal(trackingEm("0.051px"), null);
   });
 
   test("the schema's enums are the table's", () => {

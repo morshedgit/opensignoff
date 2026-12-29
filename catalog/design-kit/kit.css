@@ -2,11 +2,7 @@
    plugin draws (cards in a list and Views). A plugin writes plain HTML with
    these class names; the app puts them on its own screens. The active theme
    colours them. parts.json has an example of each part, shown in Settings,
-   Appearance, Components.
-
-   On the app's own screens only a part's look counts (colours, borders,
-   corners, shadows, words, padding), never whether it shows or where it
-   sits. README.md has the rules. */
+   Appearance, Components. */
 
 /* --- box: the frame of a card, on a screen or in a list --- */
 .kit-box { padding: var(--os-space-md); border: 1px solid var(--os-border); border-radius: var(--os-radius); background: var(--os-surface); box-shadow: var(--os-shadow-md); }

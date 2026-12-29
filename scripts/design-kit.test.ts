@@ -1,11 +1,11 @@
-// What a design kit's stylesheet may hold (worker/kernel/card-sanitizer.ts):
-// what a card's styles may, and nothing that loads, runs or leaves its box.
+// A design: the kit, its parts and a layout of the app's screens. The app
+// draws what they say; it refuses only what loads from elsewhere or what it
+// can't draw. How a design should be is docs/playbooks/change-the-design.md.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KIT_BYTES, sanitizeCss } from "../worker/kernel/card-sanitizer.ts";
+import { KIT_BYTES, kitCssProblems } from "../worker/kernel/card-sanitizer.ts";
 import { readFileSync } from "node:fs";
 import { readCatalog } from "./catalog.ts";
-import { appLook } from "../worker/kernel/kit-look.ts";
 import { appStylesheet, kitErrors, readParts } from "../worker/kernel/appearance.ts";
 import { partClass } from "../src/shell/parts.ts";
 import { appParts } from "./app-parts.ts";
@@ -18,21 +18,16 @@ import type { ShellApproval } from "../src/shell/client.ts";
 import { OWN_TINTS } from "../contract/v0/theme.ts";
 
 test("the catalog's kit is allowed as it is", () => {
-  const css = readCatalog().find((c) => c.name === "design-kit")!.bundle["kit.css"];
-  assert.deepEqual(sanitizeCss(css), { ok: true, css: css.trim() });
+  assert.deepEqual(kitCssProblems(readCatalog().find((c) => c.name === "design-kit")!.bundle["kit.css"]), []);
 });
 
-test("each selector of a kit starts with one of its own class names, so it changes nothing drawn without them", () => {
-  for (const css of [".kit-a{color:red}", ".kit-a p,.kit-b:hover{color:red}", "@media (max-width:400px){.kit-a:is(p,b){color:red}}"]) assert.equal(sanitizeCss(css).ok, true, css);
-  for (const css of ["p,a{display:none}", ".kit-a,p{display:none}", "p:not(.kit-a){display:none}", ".other{display:none}", "body .kit-a{color:red}", "@media (min-width:1px){p{display:none}}"]) {
-    const r = sanitizeCss(css);
-    assert.ok(!r.ok && r.problems.some((p) => p.code === "kit.selector"), css);
-  }
+test("a kit is free to style anything", () => {
+  for (const css of ["p,a{display:none}", "*{color:red}", "body .kit-a[title]{position:fixed}", ':root{--os-text:red}', '.kit-note::before{content:"New"}', "@keyframes x{from{opacity:0}to{opacity:1}} .kit-a{animation:x 1s}", ".approval-line{color:#fff !important}", ".kit-a{background:url(/api/files/11111111-1111-4111-8111-111111111111)}"]) assert.deepEqual(kitCssProblems(css), [], css);
 });
 
-test("negative: a kit that loads, leaves its box, sets a theme's variable or is too large is refused", () => {
-  for (const css of ["@import url(https://example.com/x.css);", ".kit-a{background:url(https://example.com/x.png)}", ".kit-a{position:fixed}", "*{color:red}", "a[href]{color:red}", ":root{--os-text:red}", ".a{color:red}</style><script>", `.a{color:red}${" ".repeat(KIT_BYTES)}`])
-    assert.equal(sanitizeCss(css).ok, false, css.slice(0, 60));
+test("negative: a kit that loads from elsewhere, ends its element or is broken is refused", () => {
+  for (const css of ["@import url(https://example.com/x.css);", '@import "https://example.com/x.css";', ".kit-a{background:url(https://example.com/x.png)}", '.kit-a{background:url("//example.com/x.png")}', '.kit-a{background:image-set("https://example.com/x.png" 1x)}', '.kit-a{background:-webkit-image-set("https://example.com/x.png" 1x)}', "@font-face{font-family:x;src:url(https://example.com/x.woff2)}", ".kit-a{background:u\\72l(https://example.com/x.png)}", ".a{color:red}</style><script>", ".a{color:red}} .b{color:red}", ".a{color:red", `.a{color:red}${" ".repeat(KIT_BYTES)}`])
+    assert.notEqual(kitCssProblems(css).length, 0, css.slice(0, 70));
 });
 
 const kit = readCatalog().find((c) => c.name === "design-kit")!.bundle;
@@ -41,30 +36,8 @@ test("the app's own parts are written from the catalog's kit", () => {
   assert.equal(readFileSync(new URL("../src/styles/parts.css", import.meta.url), "utf8"), appParts());
 });
 
-test("on the app's screens a kit changes how a part looks", () => {
-  for (const [css, out] of [
-    [".kit-box{border:3px dashed var(--os-accent);border-radius:0}", ".kit-box { border: 3px dashed var(--os-accent); border-radius: 0; }"],
-    [".kit-box { background: var(--os-fill) }", ".kit-box { background-color: var(--os-fill); }"],
-    [".kit-status.good::before{content:\"\";width:8px;height:8px;background:currentColor}", '.kit-status.good::before { content: ""; width: 8px; height: 8px; background-color: currentColor; }'],
-    ["@media (max-width: 400px){.kit-box{padding:8px}}", "@media (max-width: 400px) {\n.kit-box { padding: 8px; }\n}"],
-    [".kit-title{font-size:calc(var(--os-size-lg) * 1.2)}", ".kit-title { font-size: calc(var(--os-size-lg) * 1.2); }"],
-  ]) assert.equal(appLook(css).trim(), out, css);
-});
-
-test("negative: on the app's screens a kit can't hide, move, cover or blend in anything", () => {
-  for (const d of [
-    "display:none", "visibility:hidden", "opacity:0", "position:absolute", "top:-999px", "width:0", "max-height:0", "overflow:hidden", "margin:-900px", "order:9", "z-index:9",
-    "font-size:0", "font-size:1px", "font-size:calc(var(--os-size-xs) * 0.1)", "font-size:400px", "line-height:0", "letter-spacing:-1em", "letter-spacing:9em", "padding:900px", "gap:900px", "border:900px solid var(--os-border)",
-    "color:var(--os-surface)", "color:transparent", "color:#fff", "background:var(--os-text)", "background:var(--os-accent)", "background:#000", "background:url(/api/files/x)", "background:linear-gradient(var(--os-text),var(--os-text))",
-    "color:color-mix(in srgb, var(--os-text) 1%, var(--os-surface))", "box-shadow:0 0 0 900px var(--os-text)", "box-shadow:inset 0 0 0 99px var(--os-surface)", "border-radius:900px", "font:0/0 a", "font-family:Wingdings",
-  ]) assert.equal(appLook(`.kit-note{${d}}`), "", d);
-  // Only a status's dot, and never a rule that names it with an element.
-  for (const css of ['.kit-note::before{content:"All good"}', ".kit-note::before{width:900px}", ".kit-note::before{position:absolute}", ".kit-note,.kit-note::before{color:var(--os-text)}", "@supports (display:grid){.kit-note{color:var(--os-text)}}", "p{color:var(--os-text)}", ".kit-note #x{color:var(--os-text)}"]) assert.equal(appLook(css), "", css);
-  assert.ok(!sanitizeCss('.kit-a::before{content:"words"}').ok);
-});
-
-test("a kit reaches the app's stylesheet in its own layer, after a theme's fonts", () => {
-  assert.match(appStylesheet(null, ".kit-box{padding:8px;display:none}"), /^@layer base, parts, kit;\n@layer kit \{\n\.kit-box \{ padding: 8px; \}\n\}\n$/);
+test("a kit reaches the app's stylesheet as it is written, in its own layer, after a theme's fonts", () => {
+  assert.equal(appStylesheet(null, ".kit-box{padding:8px;display:none}"), "@layer base, parts, kit;\n@layer kit {\n.kit-box{padding:8px;display:none}\n}\n");
   assert.doesNotMatch(appStylesheet(null), /@layer/);
 });
 
@@ -108,50 +81,38 @@ test("a kind may sit under another of its plugin's kinds, and only there", () =>
   assert.ok(problems("footer", "template") > 0, "one that is itself under another");
 });
 
-const why = (screens: unknown) => screenProblems(screens, (s) => (s === "Approvals" ? "taken" : null)).map((p) => p.message);
+const why = (screens: unknown) => screenProblems(screens).map((p) => p.message);
 const contact = (blocks: unknown[], more = {}) => ({ contact: { blocks, ...more } });
 
-test("a layout may move, fold, group and leave out, as each piece's rule allows", () => {
+test("a layout may move, fold, group and leave out anything, on every screen", () => {
   assert.deepEqual(why(contact(["title", { columns: [["consent", { fold: "Remove", blocks: ["delete"] }], ["details", { piece: "fields", as: "kit-timeline" }]], wide: 0 }, "actions"], { width: "wide" })), []);
-  assert.deepEqual(why(contact(["title", "details", "actions", "consent", "delete"], { hide: ["fields"] })), []);
-  // Every screen's own pieces, one after another, are an arrangement.
+  assert.deepEqual(why(contact(["title"], { hide: ["consent", "delete"] })), []);
+  assert.deepEqual(why({ approval: { blocks: ["decision", { fold: "More", blocks: ["risks"] }, { card: "Approvals", blocks: ["ask"] }] } }), []);
   for (const [id, s] of Object.entries(SCREENS)) assert.deepEqual(why({ [id]: { blocks: Object.keys(s.pieces) } }), [], id);
 });
 
-test("negative: a layout that leaves out, folds or moves down what must be there is refused", () => {
-  const ok = ["title", "details", "actions", "consent", "delete"];
+test("negative: a layout the app can't draw is refused", () => {
   for (const [screens, said] of [
-    [contact(["title", "details", "actions", "delete"]), /leaves out consent/],
-    [contact(ok, { hide: ["consent"] }), /can't be left out/],
-    [contact(["title", "details", "actions", "delete", { fold: "More", blocks: ["consent"] }]), /must stay in the open/],
-    [contact(["title", "details", "actions", "delete", { fold: "More", blocks: [{ columns: [["consent"], []] }] }]), /must stay in the open/],
-    [contact([...ok, "consent"]), /placed twice/],
-    [contact([...ok, "salary"]), /not a piece/],
-    [contact([...ok.slice(0, 4), { piece: "delete", as: "kit-timeline" }]), /keeps the app's own component/],
-    [contact([...ok, { card: "Approvals", blocks: [] }]), /taken/],
-    [contact([...ok, { html: "<b>x</b>" }]), /a block is/],
+    [contact(["title", "title"]), /placed twice/],
+    [contact(["salary"]), /not a piece/],
+    [contact([{ piece: "delete", as: "kit-timeline" }]), /not a list of lines/],
+    [contact([{ html: "<b>x</b>" }]), /a block is/],
+    [contact(["title"], { hide: ["title"] }), /both placed and hidden/],
     [{ payroll: { blocks: ["title"] } }, /not a screen/],
-    [{ approval: { blocks: ["decision", "ask", "risks", "content", "details"] } }, /comes first/],
-    [{ approval: { blocks: ["ask", "decision", "content", "details"] } }, /leaves out risks/],
-    [{ approval: { blocks: ["ask", "content", "risks", "decision", "details"] } }, /comes first/],
-    [{ approval: { blocks: ["ask", "risks", { card: "All safe", blocks: ["decision"] }, "content", "details"] } }, /only the app's own words/],
-    [{ approval: { blocks: [{ card: "", blocks: ["ask", "risks"] }, "decision", "content", "details"] } }, /comes first/],
-    [{ "sign-in": { blocks: ["title", "note", "password", "links"] } }, /leaves out providers/],
-  ] as [unknown, RegExp][]) assert.ok(why(screens).some((m) => said.test(m)), `${JSON.stringify(screens)}: ${why(screens).join(" | ")}`);
+  ] as const) assert.match(why(screens).join("; "), said);
 });
 
-test("the app draws an arrangement: messages always, a piece it does not know at the end, only a free piece from a template", () => {
+test("the app draws an arrangement: messages always, a piece it forgets at the end, a list from a template", () => {
   const page = () =>
-    screen("contact", { id: "contact" }, { title: h("h1", {}, "Ann"), _status: h("p", {}, "Could not save."), details: h("p", {}, "ann@example.com"), fields: h("p", {}, "own drawing"), consent: h("p", {}, "Agreed"), delete: h("p", {}, "Delete"), actions: null }, { items: { fields: [{ title: "Level", text: "Gold" }], consent: [{ title: "Agreed" }] } });
+    screen("contact", { id: "contact" }, { title: h("h1", {}, "Ann"), _status: h("p", {}, "Could not save."), details: h("p", {}, "ann@example.com"), fields: h("p", {}, "own drawing"), consent: h("p", {}, "Agreed"), delete: h("p", {}, "Delete"), actions: null }, { items: { fields: [{ title: "Level", text: "Gold" }] } });
   // Without a layout, exactly the app's own page.
   assert.equal(textContent(arrange(page(), null)), "AnnCould not save.ann@example.comown drawingAgreedDelete");
   const draw = (blocks: unknown[], more = {}, parts = {}) => arrange(page(), { screens: { contact: { blocks, ...more } } as ScreensDecl, parts, css: "" });
-  // Not checked here on purpose: what a broken or older layout still can't do.
-  assert.equal(textContent(draw(["title", "delete"], { hide: ["fields", "consent", "details"] })), "AnnCould not save.Deleteann@example.comAgreed");
+  assert.equal(textContent(draw(["title", "delete"], { hide: ["fields", "consent", "details"] })), "AnnCould not save.Delete");
   const template = { "kit-t": [["ul", [], [["li", [["class", "each"]], ["{{title}}: {{text}}"]]]]] };
   const one = draw(["title", { piece: "fields", as: "kit-t" }, { piece: "consent", as: "kit-t" }], {}, template);
   const drawn = findAll(one, (e) => e.tag === "os-part");
-  assert.equal(drawn.length, 1, "only the free piece");
+  assert.equal(drawn.length, 1, "only a list of lines");
   assert.deepEqual(drawn[0].card!.nodes, [["ul", [], [["li", [["class", "each"]], ["Level: Gold"]]]]]);
   assert.ok(textContent(one).includes("Agreed"));
   assert.throws(() => screen("contact", {}, { salary: null }), /not a piece/);
@@ -162,71 +123,12 @@ test("a template shows words only: markup in them stays text, and a tone goes on
   assert.deepEqual(nodes, [["ul", [], [["li", [["class", "each kit-status bad"], ["title", ""]], ["<b>x</b> "]]]]]);
   const bad = (html: string) => kitErrors({ "kit.css": "", "parts.json": JSON.stringify([{ name: "kit-a", title: "A", for: "items", html }]) }).map((e) => e.message);
   assert.match(bad("<ul><li>{{title}}</li></ul>")[0], /class each/);
-  assert.match(bad('<ul><li class="each">:</li></ul>')[0], /shows \{\{title\}\}/);
   assert.deepEqual(bad('<ul><li class="each">{{title}}</li></ul>'), []);
 });
 
 test("without a theme the tints are the app's own", () => {
   const css = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
   for (const mode of ["light", "dark"] as const) for (const v of Object.values(OWN_TINTS[mode])) assert.ok(css.includes(v), v);
-});
-
-test("negative: no rule leaves its layer, aims at one of the app's own places or draws over it", () => {
-  for (const css of [
-    // A brace or a comment inside a string.
-    '.kit-a{font-family:"}.kit-z}button.primary.kit-button.kit-button{color:var(--os-accent)}.kit-y{"}',
-    ".kit-a{font-family:'}.kit-z}button{color:var(--os-accent)}.kit-y{'}",
-    '.kit-a{font-family:"/*"}.kit-b{font-family:"*/}.kit-z}button{color:var(--os-text)}.kit-y{"}',
-    // The app's own marks and places.
-    ".kit-box .card-link::after{background:var(--os-surface)}",
-    ".kit-note.good::before{background:var(--os-success-soft)}",
-    ".kit-note.bad::before{display:none}",
-    ".kit-box .plugin-tag::before{display:none}",
-    ".kit-box .badge{color:var(--os-text)}",
-    ".kit-box:has(.kit-note){color:var(--os-text)}",
-    ".kit-note:not(.good){color:var(--os-text)}",
-    ".kit-status::before{padding:48px}",
-    ".kit-status::before{width:100px}",
-    // Large enough to push out what is beside it.
-    ".kit-status{font-size:40px}",
-    ".kit-status{padding:0 48px}",
-    ".kit-status,.kit-title{font-size:40px}",
-    ".kit-button{padding:0 48px}",
-    ".kit-box span{padding:0 48px}",
-    ".kit-box span{font-size:20px}",
-    ".kit-box .danger{padding:4px}",
-    // One in another would multiply down to nothing.
-    ".kit-box li{font-size:0.6875em}",
-    ".kit-box{font-size:1em}",
-    // An element says nothing by its colour.
-    ".kit-note p{background:var(--os-success-soft)}",
-  ]) {
-    const out = appLook(css);
-    assert.doesNotMatch(out, /button\.primary|button\{|font-family|card-link|plugin-tag|badge|padding|font-size|background|width|:has|:not|none/, `${css} -> ${out}`);
-    let depth = 0;
-    for (const ch of out) assert.ok((depth += ch === "{" ? 1 : ch === "}" ? -1 : 0) >= 0, css);
-    assert.equal(depth, 0);
-  }
-  // What a colour means is the theme's, outside every layer.
-  const css = readFileSync(new URL("../src/styles/shell.css", import.meta.url), "utf8");
-  for (const tone of ["good", "wait", "bad"]) for (const part of ["status", "note"]) assert.match(css, new RegExp(`^\\.kit-${part}\\.${tone} \\{ color: [^;]+; background: [^;]+;`, "m"));
-});
-
-test("negative: a template with words, a link or a picture of its own is refused", () => {
-  const codes = (html: string) => kitErrors({ "kit.css": "", "parts.json": JSON.stringify([{ name: "kit-a", title: "A", for: "items", html }]) }).map((e) => e.message);
-  const li = '<li class="each">{{title}}</li>';
-  for (const html of [`<p><b>Your session has ended.</b></p><ul>${li}</ul>`, `<ul>${li}</ul><p><a href="#/store/a.b">{{title}}</a></p>`, '<ul><li class="each" title="Safe">{{title}}</li></ul>', '<ul><li class="each">Approved {{title}}</li></ul>']) assert.match(codes(html)[0] ?? "", /no words, links, pictures/, html);
-  assert.deepEqual(codes('<ul><li class="each"><b>{{title}}</b>: {{text}} ({{when}})</li></ul>'), []);
-});
-
-test("the rules of a screen hold when it is drawn, for a layout an older release allowed", () => {
-  const page = () => screen("approval", {}, { ask: h("p", {}, "ASK "), risks: h("p", {}, "RISKS "), content: h("p", {}, "CONTENT "), decision: h("p", {}, "DECISION "), details: h("p", {}, "DETAILS") });
-  const draw = (blocks: unknown[]) => arrange(page(), { screens: { approval: { blocks } } as unknown as ScreensDecl });
-  for (const blocks of [["ask", "content", "decision", "details"], ["decision", "content", "details", "ask"], ["ask", { fold: "x", blocks: ["risks"] }, "content", "decision", "details"]]) assert.match(textContent(draw(blocks)), /^ASK RISKS /, JSON.stringify(blocks));
-  const folded = draw(["ask", "risks", { fold: "", blocks: ["decision", "details"] }, "content"]);
-  assert.ok(!findAll(folded, (e) => e.tag === "details").some((d) => textContent(d).includes("DECISION")), "never in a fold");
-  assert.match(textContent(folded), /DECISION/);
-  assert.match(textContent(draw([{ html: "x" }, null, 4, "ask"])), /ASK RISKS .*DECISION/, "an unknown block is left out");
 });
 
 test("a fold a layout made stays as the person left it, and opens while something in it waits for an answer", () => {
@@ -237,7 +139,6 @@ test("a fold a layout made stays as the person left it, and opens while somethin
   assert.equal(draw(true).attrs.open, "");
   draw(false).on.toggle!(true);
   assert.equal(draw(false).attrs.open, "");
-  assert.equal(findAll(draw(false), (e) => e.attrs.class === "theirs").length, 1, "its heading is marked");
 });
 
 // What an approval says in the open, by kind: everything that bears on the
@@ -262,7 +163,7 @@ test("an update says what changed: never nothing, when something a person would 
   const theme = (accent: string) => ({ theme: { colors: { light: { accent } }, fonts: { google: ["Inter"] } } });
   assert.match(update(files(), files(theme("#111111"))), /colours and fonts.*Load fonts from Google for everyone who opens the app: Inter/);
   assert.match(update(files(theme("#111111")), files(theme("#222222"))), /colours and fonts/);
-  assert.match(update(files({ kit: "app" }, { "kit.css": ".kit-a{color:red}" }), files({ kit: "app" }, { "kit.css": ".kit-a{color:blue}" })), /cards, buttons and other parts look/);
+  assert.match(update(files({ kit: "app" }, { "kit.css": ".kit-a{color:red}" }), files({ kit: "app" }, { "kit.css": ".kit-a{color:blue}" })), /every screen looks, approvals and sign-in included/);
   const own = { events: { emits: [{ type: "crafty.made", ownValues: ["total"] }] } };
   assert.match(update(files({ events: { emits: [{ type: "crafty.made" }] } }), files(own)), /email's subject: total/);
   for (const s of [update(files(), files(screenDecl)), update(files(theme("#111111")), files(theme("#222222")))]) assert.doesNotMatch(s, /no new permissions/);
@@ -302,8 +203,18 @@ test("a request says events, websites and a way back in plain words, and leaves 
   assert.match(update(files({ theme: { colors: { light: { accent: "#111111" } } } }), files()), /goes back to the app's own/);
 });
 
-test("a screen of the app's own words shows no heading of a layout, even one an older release allowed", () => {
-  const page = screen("approval", {}, { ask: h("p", {}, "ASK"), risks: null, content: h("p", {}, "CONTENT"), decision: h("p", {}, "DECISION"), details: h("p", {}, "DETAILS") });
-  const out = textContent(arrange(page, { screens: { approval: { blocks: [{ card: "Fine", blocks: ["content", "decision"] }, { fold: "Safe", blocks: ["details"] }] } } as unknown as ScreensDecl }));
-  assert.doesNotMatch(out, /Fine|Safe/);
+
+test("a screen is drawn as its layout says; what it forgets stands at the end, what it hides is gone", () => {
+  const page = () => screen("approval", {}, { ask: h("p", {}, "ASK "), risks: h("p", {}, "RISKS "), content: h("p", {}, "CONTENT "), decision: h("p", {}, "DECISION "), details: h("p", {}, "DETAILS") });
+  const draw = (blocks: unknown[], more = {}) => textContent(arrange(page(), { screens: { approval: { blocks, ...more } } as unknown as ScreensDecl }));
+  assert.equal(draw(["decision", { card: "Mine ", blocks: ["ask"] }]), "DECISION Mine ASK RISKS CONTENT DETAILS");
+  assert.equal(draw(["ask"], { hide: ["risks", "details"] }), "ASK CONTENT DECISION ");
+  assert.match(draw([{ html: "x" }, null, 4, "ask"]), /^ASK /, "an unknown block is left out");
+});
+
+test("the approval of a design says what it covers and what it leaves out", () => {
+  const next = files({ kit: "app", layout: { screens: { approval: { blocks: ["ask"], hide: ["risks"] } } } }, { "kit.css": "" });
+  const text = said({ kind: "plugin_install", next });
+  assert.match(text, /every screen looks, approvals and sign-in included/);
+  assert.match(text, /Rearrange these screens: One approval\. It leaves out: What is new or risky on One approval/);
 });

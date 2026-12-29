@@ -3,6 +3,7 @@
 // never by a plugin; a plugin's own words in it (an item's name) are marked.
 // Everything else about the request is under Details (approvals.ts).
 import { knownTrigger, SCOPES, triggerText } from "../../contract/v0/validate.ts";
+import { SCREENS, type ScreensDecl } from "../../contract/v0/screens.ts";
 import { bundleChanges, consentLines, hiddenLines } from "./approvals.ts";
 import type { ShellApproval, ShellApprovalSummary } from "./client.ts";
 import { h, type Child } from "./vdom.ts";
@@ -165,6 +166,13 @@ export function askOf(a: ShellApproval): Ask {
   }
 }
 
+// Which of the app's screens a layout arranges, and what it leaves out.
+function screensOf(screens: ScreensDecl): string {
+  const known = Object.entries(screens).filter(([id]) => Object.hasOwn(SCREENS, id));
+  const out = known.flatMap(([id, s]) => (s.hide ?? []).map((n) => `${SCREENS[id].pieces[n]?.title ?? one(n)} on ${SCREENS[id].title}`));
+  return `Rearrange these screens: ${known.map(([id]) => SCREENS[id].title).join(", ")}${out.length ? `. It leaves out: ${out.join(", ")}` : ""}`;
+}
+
 type PluginPayload = Extract<ShellApproval["payload"], { kind: "plugin_install" | "plugin_upgrade" }>;
 function askPlugin(p: PluginPayload): Ask {
   const upgrade = p.kind === "plugin_upgrade";
@@ -228,8 +236,8 @@ function askPlugin(p: PluginPayload): Ask {
     if (google.length && was(google) !== was(before?.theme?.fonts?.google)) add(`Load fonts from Google for everyone who opens the app: ${names(google)}`);
   }
   const css = (b: Record<string, unknown> | null) => was([b?.["kit.css"], b?.["parts.json"]]);
-  if (m?.kit && (m.kit !== before?.kit || css(upgrade ? p.installed : null) !== css(p.next))) add(m.kit === "app" ? "Change how the app's cards, buttons and other parts look" : "Change how what plugins draw looks");
-  if (m?.layout && was(m.layout) !== was(before?.layout)) add(m.layout.screens ? "Rearrange the app's screens and menu" : "Rearrange the menu and Home");
+  if (m?.kit && (m.kit !== before?.kit || css(upgrade ? p.installed : null) !== css(p.next))) add(m.kit === "app" ? "Change how every screen looks, approvals and sign-in included" : "Change how what plugins draw looks");
+  if (m?.layout && was(m.layout) !== was(before?.layout)) add(m.layout.screens ? screensOf(m.layout.screens) : "Rearrange the menu and Home");
   if (upgrade && ((before?.theme && !m?.theme) || (before?.kit && !m?.kit) || (before?.layout && !m?.layout))) add("It no longer changes the look: what it set goes back to the app's own");
   if (upgrade && c.needsConsent && !risks.length) add("Something in it needs your yes. Details say what.");
   const r = isObj(p.review) ? p.review : null;

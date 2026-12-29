@@ -386,10 +386,10 @@ describe("builder: contract, validate, preview, request install", () => {
     const c = await connect(tokens.owner);
     const b = bundle({ name: "loose-kit" });
     b["manifest.json"] = JSON.stringify({ ...JSON.parse(b["manifest.json"]), kit: true });
-    const r = await ok(c, "validate_plugin", { bundle: { ...b, "kit.css": "p{display:none}" } });
+    const r = await ok(c, "validate_plugin", { bundle: { ...b, "kit.css": ".kit-a{background:url(https://example.com/x.png)}" } });
     assert.equal(r.ok, false);
     assert.equal(r.bundleHash, undefined);
-    assert.match(JSON.stringify(r.errors), /kit\.selector/);
+    assert.match(JSON.stringify(r.errors), /css\.url/);
     const good = await ok(c, "validate_plugin", { bundle: { ...b, "kit.css": ".kit-a{color:red}" } });
     assert.equal(good.ok, true, JSON.stringify(good.errors));
     assert.equal(typeof good.bundleHash, "string");

@@ -3,8 +3,7 @@
 // are written with the app's names (a card, a badge, a notice), and this one
 // table says which part each is. dom.ts adds the kit's name as it draws, so
 // one rule, .kit-box, styles a card in Contacts and in Campaigns alike.
-// Only looks come from the kit (worker/kernel/kit-look.ts): where things sit
-// is shell.css.
+// Where things sit is shell.css.
 
 // By the app's class name.
 const BY_CLASS: Readonly<Record<string, string>> = {

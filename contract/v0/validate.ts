@@ -1293,7 +1293,7 @@ function checkManifest(m: Manifest, add: Add): void {
     if (m.layout!.lists!.findIndex((o) => o.kind === l.kind) !== i) add("manifest.layout", F, `/layout/lists/${i}/kind`, `${l.kind} is listed twice`);
   });
 
-  if (m.layout?.screens !== undefined) for (const p of screenProblems(m.layout.screens, (s) => (s.length > 40 ? "a heading has at most 40 characters" : menuLabelProblem(s)))) add("manifest.screens", F, `/layout/screens${p.path}`, p.message);
+  if (m.layout?.screens !== undefined) for (const p of screenProblems(m.layout.screens)) add("manifest.screens", F, `/layout/screens${p.path}`, p.message);
 
   // Issue #296: experience frames. Ids are unique, a kind is named exactly
   // where the mount is about a kind, and the mount's read scope is held.

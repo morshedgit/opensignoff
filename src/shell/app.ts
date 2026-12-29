@@ -109,8 +109,14 @@ const areas = areaStore(storage);
 // A Mac's keyboard: hints name ⌘ rather than Ctrl.
 const mac = /Mac|iPhone|iPad/.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? "");
 
+// ?plain: the app without any plugin's theme, layout or design kit, for when
+// one of them hides what a person needs (docs/shell.md section 3e).
+const plain = new URLSearchParams(location.search).has("plain");
+if (plain) document.getElementById("os-theme")?.remove();
+
 const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   mac,
+  plain,
   areas,
   mode,
   // Issue #259: after the Owner chooses a theme, the stylesheet is asked

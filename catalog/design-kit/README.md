@@ -33,7 +33,7 @@ Ready-made parts for the app's screens and for what plugins draw, so everything 
 ## A kit of your own
 Copy this folder under another name, so this one keeps its updates, and keep the class names. It may hold only the parts it changes: the rest stay as they are here.
 
-On the app's own screens only a part's look counts: the theme's colours, borders, corners, shadows, padding, type. A line that would hide, move or cover something is left out there.
+It reaches every screen of the app as it is written, approvals and sign-in included. The guidelines in `docs/playbooks/change-the-design.md` say what to leave alone.
 
 ## Rules for a new part
 - An example in `parts.json`.

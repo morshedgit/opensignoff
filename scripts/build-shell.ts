@@ -15,7 +15,7 @@ writeContractTextModule();
 const { writeCatalogModule } = await import("./catalog.ts");
 writeCatalogModule();
 // The app's own parts, from the catalog's design kit: one source for how a
-// card or a button looks (worker/kernel/kit-look.ts).
+// card or a button looks (scripts/app-parts.ts).
 const { writeAppParts } = await import("./app-parts.ts");
 writeAppParts();
 const { build } = await import("astro");

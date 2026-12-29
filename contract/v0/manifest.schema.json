@@ -1049,7 +1049,7 @@
       }
     },
     "kit": {
-      "description": "A design kit: the bundle holds kit.css, one stylesheet of ready-made parts (a card, a button, a status) that the app gives to every plugin's cards, Views and experience frames, beside the theme's --os-* variables. true: only what plugins draw. \"app\": also the app's own screens, where only how a part looks counts (colours of the theme, borders, corners, shadows, words, padding), never whether it shows or where it sits. An optional parts.json holds an example of each part for Settings, Appearance, Components. One kit is active at a time, chosen by the Owner like a theme; installing one makes it the active one.",
+      "description": "A design kit: the bundle holds kit.css, one stylesheet of ready-made parts (a card, a button, a status) that the app gives to every plugin's cards, Views and experience frames, beside the theme's --os-* variables. true: only what plugins draw. \"app\": also every screen of the app, approvals and sign-in included, as it is written; follow docs/playbooks/change-the-design.md. An optional parts.json holds an example of each part for Settings, Appearance, Components. One kit is active at a time, chosen by the Owner like a theme; installing one makes it the active one.",
       "enum": [
         true,
         "app"
@@ -1213,7 +1213,7 @@
           }
         },
         "type": {
-          "description": "Font sizes, px or rem, 10px to 64px.",
+          "description": "Font sizes, px or rem.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1238,7 +1238,7 @@
           }
         },
         "space": {
-          "description": "Spacing, px or rem, 0 to 48px.",
+          "description": "Spacing, px or rem.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1260,12 +1260,12 @@
           }
         },
         "radius": {
-          "description": "Corner radius, px or rem, 0 to 32px.",
+          "description": "Corner radius, px or rem.",
           "type": "string",
           "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
         },
         "radiusSmall": {
-          "description": "Corner radius of badges and inputs, px or rem, 0 to 32px.",
+          "description": "Corner radius of badges and inputs, px or rem.",
           "type": "string",
           "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
         },
@@ -1311,7 +1311,7 @@
           ]
         },
         "tracking": {
-          "description": "Letter-spacing of headings and body text, in em, from -0.05em to 0.05em.",
+          "description": "Letter-spacing of headings and body text, in em.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -1411,7 +1411,7 @@
         },
         "screens": {
           "type": "object",
-          "description": "How the app's own screens are arranged: { \"<screen>\": { blocks, hide?, width?, center? } }. contract/v0/screens.ts lists each screen's pieces and how each must be shown (top, show, reach, free). A block is a piece's name; { piece, as: \"kit-<name>\" } for a free piece drawn with a component of the design kit; { columns: [[...], [...]], wide? }; { card: \"<heading or empty>\", blocks }; or { fold: \"<heading>\", blocks }. The app draws every piece, so a layout never sees what is in it. Refused when it leaves out, folds or moves down a piece that must be there."
+          "description": "How the app's own screens are arranged: { \"<screen>\": { blocks, hide?, width?, center? } }. contract/v0/screens.ts lists each screen's pieces; how each should be shown (top, show, reach, free) is guidance, not a check. A block is a piece's name; { piece, as: \"kit-<name>\" } for a list drawn with a component of the design kit; { columns: [[...], [...]], wide? }; { card: \"<heading or empty>\", blocks }; or { fold: \"<heading>\", blocks }. The app draws every piece, so a layout never sees what is in it. A piece it neither places nor hides stands at the end."
         }
       }
     },
@@ -1763,7 +1763,7 @@
       "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?(px|rem)$"
     },
     "themeTracking": {
-      "description": "Letter-spacing in em, from -0.05em to 0.05em.",
+      "description": "Letter-spacing in em.",
       "type": "string",
       "pattern": "^-?0(\\.[0-9]{1,3})?em$"
     },

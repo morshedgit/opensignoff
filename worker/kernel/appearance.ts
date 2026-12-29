@@ -19,8 +19,7 @@ import { plugins, type KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { getFile, RASTER_TYPES } from "./media.ts";
-import { sanitizeCard, sanitizeCss } from "./card-sanitizer.ts";
-import { appLook, KIT_LAYER } from "./kit-look.ts";
+import { kitCssProblems, sanitizeCard } from "./card-sanitizer.ts";
 import { CATALOG } from "./catalog-data.ts";
 
 export type Slot = "theme" | "layout" | "kit";
@@ -108,11 +107,11 @@ export async function forgetAppearance(env: KernelEnv, plugin: string): Promise<
 // too, so no fixed light tint sits under a theme's text; the waiting colour
 // (text on a soft amber without one), the strong border and the canvas are
 // --os-* names shell.css points at (issue #277).
-// `kit`: the active kit's stylesheet when it covers the app: of it, only how
-// a part looks (kit-look.ts), in the layer shell.css keeps for it.
+// `kit`: the active kit's stylesheet when it covers the app, as it is, in the
+// layer kept for it: over the app's own parts, under what shell.css says of
+// one place (!important outweighs that too).
 export function appStylesheet(theme: ThemeDecl | null, kit = ""): string {
-  const look = kit ? appLook(kit) : "";
-  const layer = look ? `@layer base, parts, ${KIT_LAYER};\n@layer ${KIT_LAYER} {\n${look}}\n` : "";
+  const layer = kit ? `@layer base, parts, kit;\n@layer kit {\n${kit}\n}\n` : "";
   if (!theme) return layer || "/* The app's own look: no theme is active. */\n";
   const legacy = (mode: "light" | "dark"): Record<string, string> => {
     const v = themeVars(theme, mode);
@@ -141,8 +140,7 @@ export function frameStyle(theme: ThemeDecl | null, kit = ""): string {
 }
 
 // The active kit's stylesheet, "" without one. It passed kitErrors when its
-// install was asked for; it is checked again as it is read, so only CSS a
-// card may hold ever leaves here. Kept by its text.
+// install was asked for; it is checked again as it is read. Kept by its text.
 const appKit = (): Record<string, string> => CATALOG.find((c) => c.name === "design-kit")?.bundle ?? {};
 const kitCache = new Map<string, string>();
 export async function kitCss(env: KernelEnv, a: Appearance): Promise<string> {
@@ -154,18 +152,25 @@ export async function kitCss(env: KernelEnv, a: Appearance): Promise<string> {
   const css = a.kit.app && a.kit.plugin !== "design-kit" ? `${appKit()[KIT_FILE] ?? ""}\n${own}` : own;
   const known = kitCache.get(css);
   if (known !== undefined) return known;
-  const ok = sanitizeCss(own);
+  const ok = kitCssProblems(own).length === 0;
   if (kitCache.size > 8) kitCache.clear();
-  kitCache.set(css, ok.ok ? css : "");
-  return ok.ok ? css : "";
+  kitCache.set(css, ok ? css : "");
+  return ok ? css : "";
+}
+// What the active kit adds to the app's own screens: its own rules alone,
+// since the app's parts are there already. "" for a kit for plugins only, and
+// for the app's own kit.
+export async function appKitCss(env: KernelEnv, a: Appearance): Promise<string> {
+  if (!a.kit?.app || a.kit.plugin === "design-kit") return "";
+  const own = (await plugins(env, a.kit.plugin).kitFiles())?.css;
+  return typeof own === "string" && kitCssProblems(own).length === 0 ? own : "";
 }
 
 // Why a kit's stylesheet is refused, when its install or update is asked for.
 export function kitErrors(files: Record<string, string>): BundleError[] {
   const css = files[KIT_FILE];
   if (css === undefined) return [];
-  const r = sanitizeCss(css);
-  const out = r.ok ? [] : r.problems.map((p) => ({ code: p.code, file: KIT_FILE, path: p.where, message: p.message }));
+  const out: BundleError[] = kitCssProblems(css).map((p) => ({ code: p.code, file: KIT_FILE, path: p.where, message: p.message }));
   const parts = files[KIT_PARTS_FILE];
   if (parts !== undefined) for (const message of readParts(parts).problems) out.push({ code: "kit.parts", file: KIT_PARTS_FILE, path: "", message });
   return out;

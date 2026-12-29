@@ -7,7 +7,7 @@ The admin app is the web UI for the Owner and the team. It shows the kernel's ow
 | `astro.config.mjs` | Astro config: static output to `dist/`, no adapter, no Vite plugins |
 | `src/pages/index.astro` | The one static page. It holds the frame and loads `src/shell/app.ts`. |
 | `src/shell/` | The app, in plain TypeScript with no framework |
-| `src/styles/shell.css`, `src/styles/icons/` | All styles and the menu's icons. Plugins ship no CSS into the app. The design values are `--os-*` custom properties with the app's own look as their values; an active theme replaces them from `/api/theme.css` (section 3e). System fonts unless a theme names others, light and dark from the person's choice, else the theme's, else the system setting, a menu column beside the page and a slide-in menu on a phone. |
+| `src/styles/shell.css`, `src/styles/icons/` | All styles and the menu's icons. Of plugins' CSS only the active design kit's reaches the app (docs/kernel.md section 26). The design values are `--os-*` custom properties with the app's own look as their values; an active theme replaces them from `/api/theme.css` (section 3e). System fonts unless a theme names others, light and dark from the person's choice, else the theme's, else the system setting, a menu column beside the page and a slide-in menu on a phone. |
 | `SHELL_HEADERS` in `worker/kernel/host-dispatch.ts` | Security headers for the shell's files, including the Content-Security-Policy, set in code on every shell answer (issue #374) |
 | `tsconfig.shell.json` | Type-checks `src/` with the DOM library |
 | `scripts/build-shell.ts` | `npm run build` |
@@ -37,6 +37,7 @@ The admin app is the web UI for the Owner and the team. It shows the kernel's ow
 | `#/settings/business` | Owner: the business name and address every email's footer shows, and the email sender |
 | `#/settings/sending` | Owner and Marketer: messages per day and tracking; the other limits and who changed what are folded (Owners edit) |
 | `#/settings/appearance` | Light or dark for this browser, and the theme and layout when a plugin has one; picking saves. The design kit is folded, for a developer (section 3e) |
+| `/?plain` before any route | The app without the active theme, layout and design kit, for when one hides something. Settings, Appearance links to it |
 | `#/settings/appearance/components` | Every part the app is made of, in light and dark, each with its name (docs/kernel.md section 26) |
 | `#/settings/plugin/<name>/<page>` | Owner and Marketer: a plugin's page with `settings: true`, an entry of the menu's Settings area named for the plugin (issue #287). Staff see that Settings are for Owners and Marketers; the page stays a tab on the plugin's own screen for everyone |
 | `#/team`, `#/tokens` | Owner: workspace users and invites; AI apps, the MCP tokens and OAuth sign-ins (section 3a) |

@@ -1,9 +1,11 @@
 // The app's own screens as data (docs/contract.md section 3, layout.screens):
-// what each one is made of and what must always hold. A layout plugin
+// what each one is made of, and what a good arrangement keeps. A layout plugin
 // arranges the pieces; the app draws them, so a layout never sees what is in
 // a piece. The validator, the kernel and the app share this table.
 //
-// How each piece must be shown:
+// `rule` and `plain` are guidance for whoever writes a layout and whoever
+// reviews it. Nothing in the app enforces them
+// (docs/playbooks/change-the-design.md). How each piece should be shown:
 //   top     first on the screen, in the open: what a person decides about
 //   show    in the open, never folded or left out
 //   reach   somewhere on the screen; it may be folded
@@ -14,9 +16,8 @@ export type ScreenDecl = {
   title: string;
   // Asked before anyone is signed in: its arrangement is public.
   public?: true;
-  // A decision, or who gets in and what runs: no headings of the layout's
-  // own, so nothing but the app's words stands there. Elsewhere a heading is
-  // marked as the plugin's.
+  // A decision, or who gets in and what runs: best with the app's own words
+  // only, so no headings of the layout's.
   plain?: true;
   // Its pieces, by id. `items`: a list of short lines a kit component can
   // draw (`as`).
@@ -62,7 +63,7 @@ export const SCREENS: Readonly<Record<string, ScreenDecl>> = {
 export type Block = string | { piece: string; as: string } | { columns: Block[][]; wide?: number } | { card: string; blocks: Block[] } | { fold: string; blocks: Block[] };
 export type Arrangement = {
   blocks: Block[];
-  // Free pieces it leaves out on purpose. A piece it neither places nor
+  // Pieces it leaves out on purpose. A piece it neither places nor
   // hides (one a later release adds) stands at the end.
   hide?: string[];
   width?: "narrow" | "normal" | "wide";
@@ -70,13 +71,11 @@ export type Arrangement = {
 };
 export type ScreensDecl = Record<string, Arrangement>;
 
-const MAX_BLOCKS = 60;
-const MAX_DEPTH = 4;
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const only = (v: Record<string, unknown>, keys: readonly string[]) => Object.keys(v).every((k) => keys.includes(k));
 
-// Why an arrangement is refused; `label` says why a heading cannot be used.
-export function screenProblems(screens: unknown, label: (s: string) => string | null): { path: string; message: string }[] {
+// Why an arrangement can't be drawn: a name or a block the app does not know.
+export function screenProblems(screens: unknown): { path: string; message: string }[] {
   const out: { path: string; message: string }[] = [];
   if (!obj(screens)) return [{ path: "", message: "screens is { <screen>: { blocks: [...] } }" }];
   for (const [id, a] of Object.entries(screens)) {
@@ -94,64 +93,46 @@ export function screenProblems(screens: unknown, label: (s: string) => string | 
     if (a.width !== undefined && !["narrow", "normal", "wide"].includes(a.width as string)) bad("width is narrow, normal or wide", "/width");
     if (a.center !== undefined && typeof a.center !== "boolean") bad("center is true or false", "/center");
     const seen = new Set<string>();
-    let count = 0;
-    let past = false; // a piece that is not a top one was placed
-    const place = (name: unknown, path: string, folded: boolean, inside: boolean, as?: unknown) => {
+    const place = (name: unknown, path: string, as?: unknown) => {
       if (typeof name !== "string" || !Object.hasOwn(screen.pieces, name)) return bad(`${JSON.stringify(name)} is not a piece of this screen; its pieces are ${Object.keys(screen.pieces).join(", ")}`, path);
-      const piece = screen.pieces[name];
       if (seen.has(name)) return bad(`${name} is placed twice`, path);
       seen.add(name);
-      if (folded && (piece.rule === "top" || piece.rule === "show")) bad(`${name} (${piece.title}) must stay in the open, not in a fold`, path);
-      if (piece.rule === "top" && (inside || past)) bad(`${name} (${piece.title}) comes first, before everything else and not inside a block`, path);
-      if (piece.rule !== "top") past = true;
       if (as !== undefined) {
         if (typeof as !== "string" || !/^kit-[a-z][a-z0-9-]{0,39}$/.test(as)) bad("as names a component of the design kit, such as kit-timeline", path);
-        else if (piece.rule !== "free" || !piece.items) bad(`${name} keeps the app's own component; as is for ${Object.entries(screen.pieces).filter(([, x]) => x.items).map(([n]) => n).join(", ") || "no piece of this screen"}`, path);
+        else if (!screen.pieces[name].items) bad(`${name} is not a list of lines, which a component draws; as is for ${Object.entries(screen.pieces).filter(([, x]) => x.items).map(([n]) => n).join(", ") || "no piece of this screen"}`, path);
       }
     };
-    const walk = (blocks: unknown, path: string, depth: number, folded: boolean): void => {
+    const walk = (blocks: unknown, path: string): void => {
       if (!Array.isArray(blocks)) return bad("blocks is a list", path);
-      if (depth > MAX_DEPTH) return bad(`blocks are at most ${MAX_DEPTH} deep`, path);
       blocks.forEach((b: unknown, i) => {
         const here = `${path}/${i}`;
-        if (++count > MAX_BLOCKS) return void (count === MAX_BLOCKS + 1 && bad(`a screen has at most ${MAX_BLOCKS} blocks`, here));
-        const inside = depth > 0;
-        if (typeof b === "string") return place(b, here, folded, inside);
+        if (typeof b === "string") return place(b, here);
         if (!obj(b)) return bad("a block is a piece's name, { piece, as }, { columns }, { card, blocks } or { fold, blocks }", here);
-        if ("piece" in b && only(b, ["piece", "as"])) return place(b.piece, here, folded, inside, b.as ?? null);
+        if ("piece" in b && only(b, ["piece", "as"])) return place(b.piece, here, b.as ?? null);
         if ("columns" in b && only(b, ["columns", "wide"])) {
           const cols = b.columns;
-          if (!Array.isArray(cols) || cols.length < 2 || cols.length > 3) return bad("columns is two or three lists of blocks", here);
+          if (!Array.isArray(cols) || !cols.length) return bad("columns is a list of lists of blocks", here);
           if (b.wide !== undefined && !(Number.isInteger(b.wide) && (b.wide as number) >= 0 && (b.wide as number) < cols.length)) bad("wide is the number of the column that takes more room, from 0", here);
-          return cols.forEach((c, j) => walk(c, `${here}/columns/${j}`, depth + 1, folded));
+          return cols.forEach((c, j) => walk(c, `${here}/columns/${j}`));
         }
         for (const kind of ["card", "fold"] as const) {
           if (!(kind in b)) continue;
           if (!only(b, [kind, "blocks"])) return bad(`a ${kind} is { ${kind}: "<heading>", blocks: [...] }`, here);
           const text = b[kind];
-          // A decision and a sign-in show no words but the app's.
           if (typeof text !== "string" || (kind === "fold" && text === "")) bad(`${kind} is its heading`, here);
-          else if (screen.plain && text !== "") bad("this screen shows only the app's own words, so a layout adds no heading here", here);
-          else if (text !== "") {
-            const why = label(text);
-            if (why) bad(why, here);
-          }
-          return walk(b.blocks, `${here}/blocks`, depth + 1, folded || kind === "fold");
+          return walk(b.blocks, `${here}/blocks`);
         }
         bad("a block is a piece's name, { piece, as }, { columns }, { card, blocks } or { fold, blocks }", here);
       });
     };
-    walk(a.blocks, "/blocks", 0, false);
+    walk(a.blocks, "/blocks");
     const hide = a.hide ?? [];
     if (!Array.isArray(hide)) bad("hide is a list of pieces", "/hide");
     else
       for (const n of hide) {
         if (typeof n !== "string" || !Object.hasOwn(screen.pieces, n)) bad(`${JSON.stringify(n)} is not a piece of this screen`, "/hide");
-        else if (screen.pieces[n].rule !== "free") bad(`${n} (${screen.pieces[n].title}) can't be left out`, "/hide");
         else if (seen.has(n)) bad(`${n} is both placed and hidden`, "/hide");
       }
-    const missing = Object.entries(screen.pieces).filter(([n, x]) => x.rule !== "free" && !seen.has(n));
-    if (missing.length) bad(`it leaves out ${missing.map(([n, x]) => `${n} (${x.title})`).join(", ")}, which must be on the screen`, "/blocks");
   }
   return out;
 }
@@ -176,23 +157,15 @@ export function fillItems(nodes: readonly TemplateNode[], items: readonly PieceI
   };
   return nodes.flatMap((n) => one(n, null));
 }
-// Why a template cannot draw a list, or null. It holds no words of its own,
-// no links and no pictures: on the app's screen they would read as the app's.
+// Why a template cannot draw a list, or null.
 export function templateProblem(nodes: readonly TemplateNode[]): string | null {
   let each = 0;
-  let title = 0;
-  let own = false;
   const walk = (n: TemplateNode, inside: boolean): void => {
-    if (typeof n === "string") {
-      if (!/^[\s·•,.:;()|/–—-]*$/.test(n.replace(SLOT, ""))) own = true;
-      return void (inside && n.includes("{{title}}") && title++);
-    }
-    if (n[0] === "a" || n[0] === "img" || n[1].some(([k]) => k !== "class")) own = true;
+    if (typeof n === "string") return;
     const here = n[1].some(([k, v]) => k === "class" && v.split(/\s+/).includes("each"));
     if (here && !inside) each++;
     n[2].forEach((c) => walk(c, inside || here));
   };
   nodes.forEach((n) => walk(n, false));
-  if (own) return "it holds only {{title}}, {{text}} and {{when}}, with no words, links, pictures or attributes of its own besides class";
-  return each !== 1 ? "one element has the class each: it is drawn once per line" : title ? null : "the element with the class each shows {{title}}";
+  return each === 1 ? null : "one element has the class each: it is drawn once per line";
 }

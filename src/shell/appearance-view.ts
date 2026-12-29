@@ -53,7 +53,7 @@ export function modeStore(storage: Pick<Storage, "getItem" | "setItem" | "remove
 
 // `mode`: the person's light or dark choice; `redraw` draws the page again
 // after it (only this browser changes).
-export type AppearanceOptions = { client: KernelClient; onChange: () => void; mode?: ModeStore; redraw?: () => void };
+export type AppearanceOptions = { client: KernelClient; plain?: boolean; onChange: () => void; mode?: ModeStore; redraw?: () => void };
 const one = (s: unknown) => reveal(String(s), { newlines: false });
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MODE_NAMES: Record<PersonMode, string> = { light: "Light", dark: "Dark", system: "Follow this device" };
@@ -126,7 +126,8 @@ export class AppearanceView {
         me.role !== "owner" && (a.themes.length || a.layouts.length) ? h("p", { class: "muted" }, "Only an Owner can change the theme and the layout.") : null,
       ),
       more: [a.themes.length ? null : h("p", { class: "muted", id: "no-themes" }, "Want another look? Install a theme from the ", h("a", { href: "#/catalog" }, "Catalog"), "."),
-      h("p", {}, h("a", { href: "#/settings/appearance/components", id: "see-components" }, "See the components"), " the app is made of.")],
+      h("p", {}, h("a", { href: "#/settings/appearance/components", id: "see-components" }, "See the components"), " the app is made of."),
+      this.#o.plain ? h("p", { class: "notice" }, "This is the app without a design. ", h("a", { href: "/#/settings/appearance", id: "leave-plain" }, "Show the design again"), ".") : a.theme || a.layout || a.kit ? h("p", {}, "Is something missing or hard to read? ", h("a", { href: PLAIN_HREF, id: "open-plain" }, "Open the app without a design"), ".") : null],
       developer: a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts the screens are made of: cards, buttons, status.", a.kit ?? null, a.kits)) : null,
     });
   }
@@ -178,6 +179,9 @@ function sampleSrc(theme: ThemeDecl): string {
 }
 
 // The install and upgrade card's part for a bundle's look (issue #259).
+// The app without any plugin's look (app.ts).
+const PLAIN_HREF = "/?plain#/settings/appearance";
+const WAY_BACK = "If it ever hides something you need, open the app with /?plain at the end of its address.";
 // The headings a layout writes on a screen of the app.
 function headings(blocks: readonly Block[]): string[] {
   return blocks.flatMap((b) => (typeof b === "string" || "piece" in b ? [] : "columns" in b ? b.columns.flatMap(headings) : [..."fold" in b ? [b.fold] : b.card ? [b.card] : [], ...headings(b.blocks)]));
@@ -241,7 +245,7 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-kit" },
         h("h3", {}, m.kit === "app" ? "Design kit: how the app's parts look" : "Design kit: how plugins draw their parts"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} ${m.kit === "app" ? "It styles every screen: cards, buttons, status and the like, here too. It can change how they look, never hide or move them." : "It styles the cards and previews of every plugin that uses its parts, never the app's own screens."} The emails and pages you approve here stay as they are.`),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} ${m.kit === "app" ? "It styles every screen, approvals and sign-in included, and can change anything about how they look. ${WAY_BACK}" : "It styles the cards and previews of every plugin that uses its parts, never the app's own screens."} The emails and pages you approve here stay as they are.`),
       ),
     );
   const l = m?.layout;
@@ -251,7 +255,7 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-layout" },
         h("h3", {}, "Layout: where things sit"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places in the menu and their names. It can move what is on a screen, never hide what you decide about.`),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places in the menu and their names. ${l.screens ? `It can move, fold or leave out what is on a screen, approvals included. ${WAY_BACK}` : ""}`),
         l.sections ? h("p", {}, "Menu areas in this order: ", l.sections.map((s) => `${one(s.name)}${s.icon ? ` (${s.icon})` : ""}`).join(", ")) : null,
         l.home ? h("p", {}, "Home cards: ", l.home.map(one).join(", ")) : null,
         l.screens

@@ -2,5 +2,5 @@
 // scripts/deploy.test.ts fails when this file is out of date; npm run build regenerates it.
 // The shell and the kernel each embed this value; the shell offers Approve only when
 // the kernel's x-opensignoff-contract header carries the same digest.
-export const CONTRACT_DIGEST: string = "e5490316edabf7e8021fcc4d6289178a0082f5e1e8f1fd577822ce7cf907f328";
+export const CONTRACT_DIGEST: string = "a317a6e16f561fd927a2b32c0ceea90788d6ed98ad4bf09d3baa848d38e1ffa4";
 export const CONTRACT_HEADER: string = "x-opensignoff-contract";

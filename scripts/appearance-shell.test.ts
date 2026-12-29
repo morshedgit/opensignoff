@@ -203,10 +203,10 @@ describe("the install card and Settings, Appearance", () => {
     assert.throws(() => previewFrame("/api/theme/sample?t=a&b=c", "t", "c"), /only show/);
   });
 
-  test("a low-contrast theme's card says the validator refused it and draws no sample", () => {
-    const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "#dddddd" } } };
+  test("a theme with a wrong value: its card says the validator refused it and draws no sample", () => {
+    const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "red" } } };
     const card = bundleView(null, themeBundle(low));
-    assert.match(textContent(card), /manifest\.theme-contrast/);
+    assert.match(textContent(card), /schema\./);
     assert.equal(findAll(byId(card, "bundle-theme"), (e) => e.tag === "iframe").length, 0);
   });
 

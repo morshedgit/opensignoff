@@ -674,7 +674,7 @@ function tokenizeCss(css: string, problems: Problems, where: (at: number) => str
   return toks;
 }
 
-type CssCtx = { problems: Problems; where: (at: number) => string; kit?: boolean };
+type CssCtx = { problems: Problems; where: (at: number) => string };
 
 const significant = (x: Tok | undefined) => x !== undefined && x.t !== "ws" && x.t !== "comment";
 // For each token, the nearest significant token after it and before it,
@@ -784,7 +784,7 @@ const PROPERTIES = new Set([
   "object-fit", "object-position", "list-style", "list-style-type", "list-style-position", "table-layout",
   "position", "top", "right", "bottom", "left", "inset", "z-index",
   "-webkit-line-clamp", "-webkit-box-orient", "line-clamp",
-  // Only an empty one: a ::before drawn as a mark, never words of its own.
+  // Only an empty one in a plugin's card: a ::before drawn as a mark.
   "content",
 ]);
 // A rule that styles the card's host (`:host`, alone or in a compound) may
@@ -883,25 +883,6 @@ function checkDeclarations(toks: Tok[], ctx: CssCtx, host = false): void {
 
 // The grammar: style rules, and @media, @supports and @container holding
 // style rules. Style rule blocks hold declarations only: no nested rules.
-// Each selector of a kit's rule, between its top-level commas, starts with a
-// class named kit-something.
-function checkKitSelector(prelude: Tok[], ctx: CssCtx): void {
-  let depth = 0;
-  let part: Tok[] = [];
-  const done = () => {
-    const sig = part.filter(significant);
-    if (!(sig[0]?.t === "delim" && sig[0].v === "." && sig[1]?.t === "ident" && sig[1].v.startsWith("kit-"))) ctx.problems.add("kit.selector", "Each selector of a design kit starts with one of its own class names, .kit-<name>.", ctx.where((sig[0] ?? prelude[0]).at));
-    part = [];
-  };
-  for (const tk of prelude) {
-    if (tk.t === "(" || tk.t === "function" || tk.t === "[") depth++;
-    else if (tk.t === ")" || tk.t === "]") depth--;
-    if (depth === 0 && tk.t === ",") done();
-    else part.push(tk);
-  }
-  done();
-}
-
 function checkCssStructure(toks: Tok[], ctx: CssCtx) {
   const { problems, where } = ctx;
   let k = 0;
@@ -954,10 +935,7 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
         continue;
       }
       if (prelude.filter(significant).length === 0) problems.add("css.selector", "A rule needs a selector.", where(toks[start].at));
-      else {
-        checkSelector(trim(prelude), ctx);
-        if (ctx.kit) checkKitSelector(prelude, ctx);
-      }
+      else checkSelector(trim(prelude), ctx);
       const sig = prelude.filter(significant);
       const host = sig.some((tk, i) => i > 0 && sig[i - 1].t === ":" && (tk.t === "ident" || tk.t === "function") && tk.v.toLowerCase() === "host");
       k++;
@@ -1033,7 +1011,7 @@ function checkCssStructure(toks: Tok[], ctx: CssCtx) {
   ruleList(false, 0);
 }
 
-function checkCss(css: string, problems: Problems, where: (at: number) => string, kit = false): void {
+function checkCss(css: string, problems: Problems, where: (at: number) => string): void {
   const before = problems.list.length;
   for (const [needle, message] of [
     ["\\", "Backslash escapes are not allowed in a card's CSS."],
@@ -1047,7 +1025,7 @@ function checkCss(css: string, problems: Problems, where: (at: number) => string
   if (problems.list.length > before) return;
   const toks = tokenizeCss(css, problems, where);
   if (!toks) return;
-  checkCssStructure(toks, { problems, where, kit });
+  checkCssStructure(toks, { problems, where });
 }
 
 // The card the plugin returned, `{ html }` (its styles in <style> elements),
@@ -1085,21 +1063,33 @@ export function sanitizeCard(html: unknown): CardResult {
   return { ok: true, html: serialize(tree.children), nodes: toNodes(tree.children), css: ctx.styles.map((s) => s.text.trim()).filter(Boolean).join("\n") };
 }
 
-// A design kit's stylesheet (contract kit), held to a card's rules: it is
-// adopted beside each card's own CSS and put in each View's head. Each of its
-// selectors starts with one of the kit's own class names, so what a plugin
-// draws without them looks as that plugin wrote it.
-export const KIT_BYTES = 40 * 1024;
-export function sanitizeCss(css: unknown): { ok: true; css: string } | { ok: false; problems: CardProblem[] } {
+// A design kit's stylesheet. How it should look is guidance, for whoever
+// writes and reviews it (docs/playbooks/change-the-design.md); the kernel
+// checks only that it loads nothing from elsewhere, closes what it opens, and
+// can't end the <style> element it is put in.
+export const KIT_BYTES = 200 * 1024;
+const LOADS = new Set(["image", "image-set", "src", "cross-fade", "element"]);
+export function kitCssProblems(css: string): CardProblem[] {
   const problems = new Problems();
-  if (typeof css !== "string") problems.add("kit.css", "A kit's stylesheet is text.", "kit.css");
-  else if (new TextEncoder().encode(css).length > KIT_BYTES) problems.add("kit.too-large", `A kit's stylesheet can be at most ${KIT_BYTES / 1024} KB.`, "kit.css");
-  else {
-    const src = css.replace(/\r\n?/g, "\n");
-    const where = locator(src);
-    if (CONTROL.test(src) || BIDI.test(src)) problems.add("card.text", "The stylesheet holds a control or bidi character.", "kit.css");
-    else checkCss(src, problems, where, true);
-    if (!problems.list.length) return { ok: true, css: src.trim() };
-  }
-  return { ok: false, problems: problems.list };
+  if (new TextEncoder().encode(css).length > KIT_BYTES) problems.add("kit.too-large", `A kit's stylesheet can be at most ${KIT_BYTES / 1024} KB.`, "kit.css");
+  if (problems.list.length) return problems.list;
+  const where = locator(css);
+  if (css.includes("\\")) problems.add("css.syntax", "A backslash escape can hide an address: write the character itself.", where(css.indexOf("\\")));
+  if (css.includes("</")) problems.add("css.syntax", "`</` is not allowed in a stylesheet.", where(css.indexOf("</")));
+  const toks = problems.list.length ? null : tokenizeCss(css, problems, where);
+  const open: string[] = [];
+  const file = () => "A stylesheet loads only files of this workspace, as url(/api/files/<file id>).";
+  (toks ?? []).filter(significant).forEach((tk, k, sig) => {
+    if (tk.t === "at" && tk.v.toLowerCase() === "import") problems.add("css.url", file(), where(tk.at));
+    if (tk.t === "url" && !FILE_SRC.test(tk.v)) problems.add("css.url", file(), where(tk.at));
+    if (tk.t === "function") {
+      const fn = unprefixed(tk.v);
+      const arg = sig[k + 1];
+      if (LOADS.has(fn) || (fn === "url" && !(arg?.t === "string" && FILE_SRC.test(arg.v)))) problems.add("css.url", file(), where(tk.at));
+    }
+    if (tk.t === "{" || tk.t === "[" || tk.t === "(" || tk.t === "function") open.push(tk.t === "{" ? "}" : tk.t === "[" ? "]" : ")");
+    else if ((tk.t === "}" || tk.t === "]" || tk.t === ")") && open.pop() !== tk.t) problems.add("css.braces", `A \`${tk.t}\` has nothing to close.`, where(tk.at));
+  });
+  if (open.length) problems.add("css.braces", "Something is never closed.", "kit.css");
+  return problems.list;
 }

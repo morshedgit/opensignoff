@@ -342,6 +342,8 @@ export type ShellOptions = {
   // Issue #259: the menu areas the person closed in this browser, and what
   // to do after the Owner chooses another theme (the browser asks for the
   // stylesheet again).
+  // The app without a layout or a design kit (app.ts, ?plain).
+  plain?: boolean;
   areas?: AreaStore;
   themeChanged?: () => void;
   // Issue #277: light or dark, the person's choice in this browser.
@@ -375,6 +377,7 @@ export class Shell {
   readonly #dialog?: DialogHost;
   readonly #after?: After;
   readonly #areas?: AreaStore;
+  readonly #plain: boolean;
   readonly #mode?: ModeStore;
   readonly #themeChanged: () => void;
   readonly #mac: boolean;
@@ -435,6 +438,7 @@ export class Shell {
     this.#after = opts.after;
     this.#areas = opts.areas;
     this.#mode = opts.mode;
+    this.#plain = opts.plain ?? false;
     this.#themeChanged = opts.themeChanged ?? (() => {});
     this.#mac = opts.mac ?? false;
     this.#copy = opts.copy;
@@ -495,7 +499,7 @@ export class Shell {
     this.#experiences = new Experiences({ dialog: this.#dialog, client: this.#client, navigate: (hash) => this.#navigate(hash), changed: this.#rerender, memory: this.#viewMemory, timers: this.#experienceTimers, token: this.#experienceToken });
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
-    this.#appearance = new AppearanceView({ client: this.#client, onChange: () => {
+    this.#appearance = new AppearanceView({ plain: this.#plain, client: this.#client, onChange: () => {
       // The menu and Home follow the new layout at once.
       this.#nav = null;
       // Asked for here, so the next read of the menu does not ask again.
@@ -560,14 +564,14 @@ export class Shell {
   #foldsOf = "";
   #look(): Look | null {
     const a = this.#nav?.data.appearance;
-    return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, css: a.components?.css, folds: this.#layoutFolds } : null;
+    return a && !this.#plain ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, css: a.components?.css, folds: this.#layoutFolds } : null;
   }
 
   // The same for the pages before sign-in, which ask the kernel for it.
   #publicScreens: ScreensDecl | null = null;
   async #publicOptions(): Promise<SigninOptions | null> {
     const options = await this.#signin.options();
-    if (options) this.#publicScreens = options.screens ?? null;
+    if (options && !this.#plain) this.#publicScreens = options.screens ?? null;
     return options;
   }
 
