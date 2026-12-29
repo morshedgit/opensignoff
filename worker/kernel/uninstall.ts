@@ -17,6 +17,7 @@ import { forgetKeptData, KEEP_DATA_DAYS, recordKeptData, unregister } from "./re
 import { forgetAppearance } from "./appearance.ts";
 import { DAY_MS } from "./time.ts";
 import { deleteSecret, listSecrets } from "./vault.ts";
+import { WEBSITE } from "./gateway.ts";
 import { forgetInbound } from "./inbound.ts";
 import { database } from "./schema.ts";
 import { stopRunsOf } from "./workflows.ts";
@@ -68,7 +69,7 @@ async function uninstallFacts(env: KernelEnv, plugin: string, self: string) {
     runningWorkflows: runs?.n ?? 0,
     // Its approved items that may still send; the uninstall ends them.
     activeSendApprovals: await activeApprovalsOf(env, plugin),
-    credentials: (await listSecrets(env, plugin)).map((s) => s.name),
+    credentials: (await listSecrets(env, plugin)).map((s) => (s.name === WEBSITE ? "the website you named" : s.name)),
     // Issue #349: the installed plugins that use this one, and what of it.
     usedBy: await usedBy(env, plugin),
   };

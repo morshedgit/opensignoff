@@ -3,10 +3,9 @@
 // {{#list.latest-posts.posts}} ... {{item.title}} {{item.url}} {{item.image}}
 // ... {{/list.latest-posts.posts}}.
 //
-// - The feed is an https address on one of the plugin's allowed hosts
-//   (manifest http.allowedHosts, which an Owner consents to at install),
-//   set on its Feed page. The kernel's gateway refuses any other host and
-//   follows no redirect.
+// - The feed is the website an Owner names on the plugin's page (manifest
+//   http.website). The kernel's gateway refuses any other host and follows
+//   no redirect.
 // - It reads RSS (item: title, link, media:thumbnail, media:content or an
 //   image enclosure), Atom (entry: title, link rel alternate, a link rel
 //   enclosure of an image type) and JSON Feed (items: title, url, image or
@@ -147,25 +146,25 @@ function parseFeed(body: string, feed: URL): Post[] {
   return out;
 }
 
-function feedOf(ctx: Ctx): string | null {
-  const row = ctx.sql.exec<{ url: string }>("SELECT url FROM feed WHERE id = 1").toArray()[0];
-  return row ? (row.url as string) : null;
+// How the last read went, for the address it read.
+function keepRead(ctx: Ctx, url: string, at: string, error: string | null): void {
+  ctx.sql.exec("INSERT INTO feed (id, url, updated_at, read_at, read_error) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET url = excluded.url, updated_at = excluded.updated_at, read_at = excluded.read_at, read_error = excluded.read_error", url, at, at, error);
 }
 
 // One read of the feed through the kernel's gateway. Throws with the reason.
 async function readPosts(ctx: Ctx): Promise<Post[]> {
-  const url = feedOf(ctx);
-  if (!url) throw new Error("No feed is set yet: set your website's feed on the Feed page.");
+  const url = await ctx.env.HTTP.website();
+  if (!url) throw new Error("No feed is set yet: an Owner adds it under Plugins, Latest Posts.");
   const at = new Date().toISOString();
   try {
     const res = await ctx.env.HTTP.get({ url, headers: { accept: "application/feed+json, application/json, application/atom+xml, application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.1" } });
     if (res.status !== 200) throw new Error(`the feed answered ${res.status}`);
     const posts = parseFeed(res.body.text, new URL(url));
-    ctx.sql.exec("UPDATE feed SET read_at = ?, read_error = NULL WHERE id = 1", at);
+    keepRead(ctx, url, at, null);
     return posts;
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err);
-    ctx.sql.exec("UPDATE feed SET read_at = ?, read_error = ? WHERE id = 1", at, why.slice(0, 300));
+    keepRead(ctx, url, at, why.slice(0, 300));
     throw new Error(`The feed could not be read: ${why}`);
   }
 }
@@ -181,11 +180,11 @@ export default {
       return { items: await readPosts(ctx) };
     },
     async previewPosts(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {
-      if (!feedOf(ctx)) return { rows: [] };
+      if (!(await ctx.env.HTTP.website())) return { rows: [] };
       return { rows: await readPosts(ctx) };
     },
     async postsView(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {
-      if (!feedOf(ctx)) return emptyView("No blog connected yet", "Add your blog's feed under Plugins, Latest Posts. Its newest posts show here, and an automation can send them.");
+      if (!(await ctx.env.HTTP.website())) return emptyView("No blog connected yet", "An Owner adds your blog's feed under Plugins, Latest Posts. Its newest posts show here, and an automation can send them.");
       try {
         const posts = await readPosts(ctx);
         if (!posts.length) return emptyView("No posts yet", "Your blog's feed is connected, and it has no posts.");
@@ -195,20 +194,9 @@ export default {
       }
     },
     async feedStatus(_input: Record<string, never>, ctx: Ctx): Promise<JsonObject> {
+      const url = await ctx.env.HTTP.website();
       const row = ctx.sql.exec<{ url: string; read_at: string | null; read_error: string | null }>("SELECT url, read_at, read_error FROM feed WHERE id = 1").toArray()[0];
-      return row ? { url: row.url as string, readAt: (row.read_at as string | null) ?? null, error: (row.read_error as string | null) ?? null } : { url: null, readAt: null, error: null };
-    },
-    async setFeed(input: { url: string }, ctx: Ctx): Promise<JsonObject> {
-      const raw = input.url.trim();
-      let u: URL;
-      try {
-        u = new URL(raw);
-      } catch {
-        throw new Error("Give the feed's full https address, such as https://example.com/feed.xml.");
-      }
-      if (u.protocol !== "https:" || u.username || u.password) throw new Error("The feed must be an https address without a user name or password.");
-      ctx.sql.exec("INSERT INTO feed (id, url, updated_at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET url = excluded.url, updated_at = excluded.updated_at, read_at = NULL, read_error = NULL", u.href, new Date().toISOString());
-      return { ok: true, url: u.href, message: `The feed is ${u.href}. Automation emails that show its posts read it when each email goes.` };
+      return url && row?.url === url ? { url, readAt: (row.read_at as string | null) ?? null, error: (row.read_error as string | null) ?? null } : { url, readAt: null, error: null };
     },
   },
 } satisfies Plugin<Scopes>;

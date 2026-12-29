@@ -2960,6 +2960,35 @@ describe("uninstall and kept data (issue #166)", () => {
   });
 
   // Issue #270: an app-store grid of plugin tiles.
+  test("a plugin that reads one website of the business's own: an Owner types it on the plugin's page, and it is shown again", async () => {
+    const me = { id: "u1", email: "owner@example.test", name: "Owner", role: "owner", createdAt: "2026-12-01T00:00:00Z", active: true, disabled: false };
+    let address: string | null = null;
+    const calls: unknown[] = [];
+    const client = {
+      me: async () => me,
+      listPlugins: async () => [{ name: "reader", displayName: "Reader", version: "1.0.0" }],
+      listKeptData: async () => [],
+      getPluginUi: async (name: string) => ({ name, displayName: "Reader", version: "1", scopes: ["http.read"], ui: { pages: [] } }),
+      getPluginLog: async () => [],
+      getCredentials: async () => [{ name: "_website", description: "Your blog's feed", hosts: [], sentAs: "", kind: "website", fields: ["address"], example: "https://example.com/feed.xml", address, connected: address !== null }],
+      connectCredential: async (plugin: string, name: string, value: { address: string }) => (calls.push([plugin, name, value]), void (address = value.address)),
+      getBusinessIdentity: async () => null,
+      listKinds: async () => [],
+      kernelContract: () => null,
+    } as unknown as KernelClient;
+    const shell = new Shell(client, () => {});
+    const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
+    let view = await shell.render(parseHash("#/plugins/reader"));
+    assert.equal(textContent(byId(view, "plugin-state")), "Needs your website");
+    assert.match(textContent(byId(view, "plugin-website")), /The website it reads.*Written by the plugin: which websiteYour blog's feed.*lets this plugin read this website\./);
+    assert.equal(byId(view, "plugin-keys"), undefined);
+    await byId(view, "form-website").on.submit!({ address: "https://example.com/feed.xml" });
+    assert.deepEqual(calls, [["reader", "_website", { address: "https://example.com/feed.xml" }]]);
+    view = await shell.render(parseHash("#/plugins/reader"));
+    assert.equal(textContent(byId(view, "plugin-state")), "Working");
+    assert.equal(byId(view, "f-website").attrs.value, "https://example.com/feed.xml");
+  });
+
   test("the Plugins grid: a plugin's icon, a tile of initials without one, name, version and badges", async () => {
     const kernel = await createFakeKernel();
     kernel.installInline({ ...withIconBundle("iconic", "Iconic tool"), "icon.svg": ICON_SVG }, {});

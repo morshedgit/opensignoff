@@ -60,6 +60,9 @@ export type CredentialInfo = {
   readonly kind: string;
   readonly fields: readonly string[];
   readonly oauth2?: { readonly tokenUrl: string };
+  // kind "website" (manifest http.website): an example, and the address now.
+  readonly example?: string;
+  readonly address?: string | null;
   readonly connected: boolean;
   readonly updatedAt?: string;
 };

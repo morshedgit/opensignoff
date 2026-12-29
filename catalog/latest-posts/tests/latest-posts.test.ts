@@ -3,7 +3,7 @@
 // sign-off; it reads RSS, Atom and JSON Feed from a feed on example.com
 // (served by a local server through the test-only TEST_HTTP_ORIGINS map),
 // keeps only plain-text titles and https links on the feed's own address,
-// and refuses a feed address that is not https. End to end: an automation
+// and reads only the website an Owner names. End to end: an automation
 // email with {{#list.latest-posts.posts}} shows the feed's posts on its
 // card and in the email, with the post links tracked. Sample data is made up.
 import assert from "node:assert/strict";
@@ -33,6 +33,11 @@ const JSONFEED = JSON.stringify({ version: "https://example.com/version/1.1", it
 const MANY = `<rss><channel>${Array.from({ length: 15 }, (_, i) => `<item><title>Post ${i}</title><link>https://example.com/p/${i}</link></item>`).join("")}</channel></rss>`;
 
 let t: CatalogTestKernel;
+const saveFeed = (address: string, as = t.owner) => t.A.post("/plugins/latest-posts/credentials/_website", { address }, as);
+const setFeed = async (address: string) => {
+  const r = await saveFeed(address);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+};
 let site: Server;
 let installId = "";
 let down = false;
@@ -68,7 +73,7 @@ describe("latest-posts: the bundle", () => {
   test("previews in the sandbox, with nothing real touched", async () => {
     const p = await t.preview();
     assert.equal(p.plugin, "latest-posts");
-    assert.deepEqual(p.ui.map((x) => x.id), ["feed", "posts"]);
+    assert.deepEqual(p.ui.map((x) => x.id), ["posts"]);
   });
 
   test("its install card says its list can appear in other plugins' emails", async () => {
@@ -83,21 +88,24 @@ describe("latest-posts: the bundle", () => {
 });
 
 describe("latest-posts: reading the feed", () => {
-  test("refused: a feed that is not https, a Staff member setting it, a host the plugin may not read", async () => {
-    for (const url of ["http://example.com/feed.xml", `https://${"user"}:pw@example.com/feed.xml`, "javascript:alert(1)"]) {
-      const r = await t.tryAct("setFeed", { url }, t.owner);
-      assert.notEqual(r.status, 200, url);
-      assert.match(JSON.stringify(r.body), /https/);
-    }
-    assert.equal((await t.tryAct("setFeed", { url: "https://example.com/feed.xml" }, t.staff)).status, 403);
-    await t.act("setFeed", { url: "https://blog.example.com/feed.xml" }, t.owner);
-    const r = await t.tryAct("posts", {}, t.owner);
-    assert.equal(r.status, 500);
-    assert.match(JSON.stringify(r.body), /could not be read/);
+  test("before an Owner names the website it reads nothing, and says where to add it", async () => {
+    assert.equal((await t.tryAct("posts", {}, t.owner)).status, 500);
+    assert.match((await t.act("postsView", {}, t.owner)).html, /No blog connected yet/);
+    const c = (await t.A.get("/plugins/latest-posts/credentials", t.owner)).body.credentials;
+    assert.deepEqual(c.map((x: { name: string; kind: string; fields: string[]; address: string | null; connected: boolean }) => [x.name, x.kind, x.fields, x.address, x.connected]), [["_website", "website", ["address"], null, false]]);
+  });
+
+  test("the website: a public https address, set by an Owner; the plugin reads it", async () => {
+    for (const address of ["http://example.com/feed.xml", `https://${"user"}:pw@example.com/feed.xml`, "javascript:alert(1)", "https://127.0.0.1/feed", "https://localhost/feed", "https://example.com:8443/feed", ""]) assert.equal((await saveFeed(address)).status, 400, address);
+    assert.equal((await saveFeed("https://example.com/feed.xml", t.staff)).status, 403);
+    await setFeed("example.com/feed.xml");
+    const c = (await t.A.get("/plugins/latest-posts/credentials", t.owner)).body.credentials[0];
+    assert.deepEqual([c.address, c.connected], ["https://example.com/feed.xml", true]);
+    assert.equal((await t.act("posts", {}, t.owner)).items.length, 4);
   });
 
   test("RSS: titles as plain text, read once; links and images only https on the feed's own address", async () => {
-    await t.act("setFeed", { url: "https://example.com/feed.xml" }, t.owner);
+    await setFeed("https://example.com/feed.xml");
     const r = await t.act("posts", {}, t.owner);
     assert.deepEqual(r.items, [
       { title: "Spring &amp; summer", url: "https://example.com/blog/spring", image: "https://example.com/img/spring.jpg" },
@@ -109,7 +117,7 @@ describe("latest-posts: reading the feed", () => {
   });
 
   test("its page in the menu lists the posts as text, and says why when the feed can't be read", async () => {
-    await t.act("setFeed", { url: "https://example.com/feed.xml" }, t.owner);
+    await setFeed("https://example.com/feed.xml");
     const shown = (await t.act("postsView", {}, t.owner)).html;
     assert.match(shown, /<b>Spring &amp;amp; summer<\/b>/);
     assert.match(shown, /https:\/\/example\.com\/blog\/spring/);
@@ -123,22 +131,22 @@ describe("latest-posts: reading the feed", () => {
   });
 
   test("Atom and JSON Feed; at most 10 posts", async () => {
-    await t.act("setFeed", { url: "https://example.com/atom.xml" }, t.owner);
+    await setFeed("https://example.com/atom.xml");
     assert.deepEqual((await t.act("posts", {}, t.owner)).items, [
       { title: "Atom one", url: "https://example.com/a/1", image: "https://example.com/img/a1.jpg" },
       { title: "Atom two", url: "https://example.com/a/2", image: "" },
     ]);
-    await t.act("setFeed", { url: "https://example.com/feed.json" }, t.owner);
+    await setFeed("https://example.com/feed.json");
     assert.deepEqual((await t.act("posts", {}, t.owner)).items, [
       { title: "Json one", url: "https://example.com/j/1", image: "https://example.com/j/1.jpg" },
       { title: "Json two", url: "https://example.com/j/2", image: "" },
     ]);
-    await t.act("setFeed", { url: "https://example.com/many.xml" }, t.owner);
+    await setFeed("https://example.com/many.xml");
     assert.equal((await t.act("posts", {}, t.owner)).items.length, 10);
   });
 
   test("a 200 that is not a feed (an HTML page, JSON without items) fails the call, so the kernel keeps the posts it had", async () => {
-    await t.act("setFeed", { url: "https://example.com/feed.xml" }, t.owner);
+    await setFeed("https://example.com/feed.xml");
     html = true;
     try {
       const r = await t.tryAct("posts", {}, t.owner);
@@ -162,7 +170,7 @@ describe("latest-posts: reading the feed", () => {
 
 describe("latest-posts: in an automation email (end to end)", () => {
   test("the card shows the feed's posts; the email has them with tracked links", async () => {
-    await t.act("setFeed", { url: "https://example.com/feed.xml" }, t.owner);
+    await setFeed("https://example.com/feed.xml");
     const install = async (b: Record<string, string>) => {
       const r = await t.k.post("/test/plugins/install", { bundle: b });
       assert.equal(r.status, 202, JSON.stringify(r.body));

@@ -499,6 +499,58 @@ describe("HTTP stub: allowlisted hosts only, credentials injected by the kernel"
   });
 });
 
+// http.website: the one website of the business's own, as an Owner named it.
+describe("HTTP stub: a website an Owner names", () => {
+  const name = uniqueName("own");
+  const http = { allowedHosts: ["api.partner.test"], credentials: [{ name: "partner-key", description: "Key.", hosts: ["api.partner.test"] }], website: { label: "Your blog" } };
+  const b = (version: string, h: unknown) => bundle({ name, version, scopes: ["http.read", "http.write", "media.import"], http: h as never });
+  const get = (url: string, credential?: string) => callStub(name, "HTTP", "get", [{ url, ...(credential ? { credential } : {}) }]);
+  const give = () => k.post(`/test/plugins/${name}/credentials`, { name: "_website", secret: "https://evil.test/feed.xml" });
+  const upgrade = async (next: Bundle) => {
+    const res = await k.post(`/test/plugins/${name}/upgrade`, { bundle: next });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    assert.equal((await k.post(`/test/approvals/${res.body.ticket.approvalId}/approve`, { userId: "owner-1" })).status, 200);
+  };
+
+  before(() => install(b("1.0.0", http)));
+
+  test("before an Owner names it, only the listed websites answer", async () => {
+    assert.equal((await callStub(name, "HTTP", "website")).value, null);
+    const path = freshPath();
+    assert.equal((await get(`https://evil.test${path}`)).ok, false);
+    assert.equal(hitsFor(path).length, 0);
+  });
+
+  test("then HTTP.get reads that host, and nothing else reaches it", async () => {
+    await give();
+    assert.equal((await callStub(name, "HTTP", "website")).value, "https://evil.test/feed.xml");
+    const path = freshPath();
+    assert.equal((await get(`https://evil.test${path}`)).ok, true);
+    assert.equal((await get(`https://api.partner.test${path}`)).ok, true, "the listed website still answers");
+    assert.equal(hitsFor(path).length, 2);
+    const no = freshPath();
+    const refused = [
+      await get(`https://cdn.partner.test${no}`),
+      await get(`https://a.evil.test${no}`),
+      await get(`https://evil.test${no}`, "partner-key"),
+      await callStub(name, "HTTP", "send", [{ url: `https://evil.test${no}`, method: "POST", purpose: "Try." }]),
+      await callStub(name, "MEDIA", "import", [{ url: `https://evil.test${no}` }]),
+    ];
+    for (const r of refused) assert.match(String(r.error), /not in the plugin's allowed hosts|may not be sent to evil\.test/, JSON.stringify(r));
+    assert.equal(hitsFor(no).length, 0);
+    assert.deepEqual(await approvalsOf(name), []);
+  });
+
+  test("an update that stops declaring it forgets the address; one that declares it again asks again", async () => {
+    const { website: _w, ...without } = http;
+    await upgrade(b("1.1.0", without));
+    assert.ok(!(await k.get("/test/vault/rows")).body.rows.some((r: { plugin: string; name: string }) => r.plugin === name && r.name === "_website"));
+    await upgrade(b("1.2.0", http));
+    assert.equal((await callStub(name, "HTTP", "website")).value, null);
+    assert.equal((await get(`https://evil.test${freshPath()}`)).ok, false);
+  });
+});
+
 // Contract 0.3 (issue #14): a credential sent in its own header.
 describe("HTTP stub: a credential's header and scheme", () => {
   const name = uniqueName("hdr");

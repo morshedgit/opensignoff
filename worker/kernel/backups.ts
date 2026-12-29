@@ -3185,6 +3185,7 @@ async function recreateList(env: KernelEnv): Promise<string[]> {
   for (const p of await installedPlugins(env)) {
     const creds = (p.manifest.http?.credentials ?? []).map((c) => c.name);
     if (creds.length) out.push(`Connect the keys of ${p.displayName}: ${creds.join(", ")}.`);
+    if (p.manifest.http?.website) out.push(`Give ${p.displayName} its website again, on its page.`);
     if (p.manifest.inbound) out.push(`Make new keys for calls from outside to ${p.displayName}.`);
   }
   out.push("Set the signing secrets of provider events again (Settings, Email), if any were set.");

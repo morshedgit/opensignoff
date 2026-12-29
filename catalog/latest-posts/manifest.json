@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "latest-posts",
   "displayName": "Latest Posts",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Shows your blog's newest posts, and lets your emails include them. The newest posts of your website's feed (RSS, Atom or JSON Feed), as a list automation emails can show: each post's title, link and image, read when each email goes.",
   "author": {
     "name": "opensignoff catalog",
@@ -12,10 +12,11 @@
     "http.read"
   ],
   "http": {
-    "allowedHosts": [
-      "example.com",
-      "www.example.com"
-    ]
+    "allowedHosts": [],
+    "website": {
+      "label": "Your blog's feed",
+      "example": "https://example.com/feed.xml"
+    }
   },
   "lists": [
     {
@@ -71,30 +72,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {}
-      }
-    },
-    {
-      "name": "setFeed",
-      "kind": "command",
-      "title": "Set the feed",
-      "description": "Set the https address of your website's feed (RSS, Atom or JSON Feed). Its host must be one of the plugin's allowed hosts.",
-      "roles": [
-        "owner",
-        "marketer"
-      ],
-      "inputSchema": {
-        "type": "object",
-        "required": [
-          "url"
-        ],
-        "additionalProperties": false,
-        "properties": {
-          "url": {
-            "type": "string",
-            "minLength": 12,
-            "maxLength": 500
-          }
-        }
       }
     },
     {

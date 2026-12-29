@@ -5,7 +5,7 @@
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
 import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
-import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
+import { byPlugin, consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, statNote, timeNode, firstSentence } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
@@ -117,6 +117,7 @@ export class PluginView {
   #revoking: string | null = null;
   #inboundStatus: FormState | undefined;
   #keysStatus: FormState | undefined;
+  #websiteStatus: FormState | undefined;
 
   constructor(opts: PluginViewOptions) {
     this.#opts = opts;
@@ -135,7 +136,7 @@ export class PluginView {
     const checked = checkUi(plugin.ui);
     const owner = me?.role === "owner";
     // What it does and whether it works; the rest is folded below.
-    const { node: keys, missing } = owner ? await this.#keys() : { node: null, missing: false };
+    const { node: keys, missing } = owner ? await this.#keys() : { node: null, missing: null };
     const state = owner ? await this.#state(missing) : null;
     const header = [
       h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), state),
@@ -174,25 +175,28 @@ export class PluginView {
   }
 
   // Working, failing, missing a key or an update waiting.
-  async #state(missing: boolean): Promise<VNode | null> {
+  async #state(missing: string | null): Promise<VNode | null> {
     const p = await Promise.resolve()
       .then(() => this.#opts.client.listPlugins())
       .then((all) => all.find((x) => x.name === this.#opts.plugin.name))
       .catch(() => undefined);
     if (!p) return null;
-    const [cls, words] = p.failing ? ["state-rejected", "Something is failing"] : p.updateWaiting ? ["state-pending", "Update waiting for you"] : missing ? ["state-pending", "Needs a key"] : ["state-approved", "Working"];
+    const [cls, words] = p.failing ? ["state-rejected", "Something is failing"] : p.updateWaiting ? ["state-pending", "Update waiting for you"] : missing ? ["state-pending", missing] : ["state-approved", "Working"];
     return h("span", { class: `badge ${cls}`, id: "plugin-state" }, words);
   }
 
-  // The keys it uses, and whether one is not connected yet.
-  async #keys(): Promise<{ node: VNode | null; missing: boolean }> {
+  // The keys and the website it uses, and what is not connected yet.
+  async #keys(): Promise<{ node: VNode | null; missing: string | null }> {
     const { plugin, client } = this.#opts;
-    if (!client.getCredentials) return { node: null, missing: false };
+    if (!client.getCredentials) return { node: null, missing: null };
     try {
       const creds = await client.getCredentials(plugin.name);
-      return { node: this.#keysSection(creds), missing: creds.some((c) => !c.connected) };
+      const site = creds.find((c) => c.kind === "website");
+      const keys = creds.filter((c) => c.kind !== "website");
+      const parts = [site ? this.#websiteSection(site) : null, this.#keysSection(keys)].filter((n) => n !== null);
+      return { node: parts.length ? h("div", {}, parts) : null, missing: keys.some((c) => !c.connected) ? "Needs a key" : site && !site.connected ? "Needs your website" : null };
     } catch (err) {
-      return { node: errorBox("Could not load its keys.", errorMessages(err)), missing: false };
+      return { node: errorBox("Could not load its keys.", errorMessages(err)), missing: null };
     }
   }
 
@@ -323,6 +327,42 @@ export class PluginView {
         ),
       ),
     );
+  }
+
+  // The one website of the business's own it may read (manifest
+  // http.website). The app's form, so the person sees what the address does.
+  #websiteSection(c: CredentialInfo): VNode {
+    const st = this.#websiteStatus;
+    return h(
+      "section",
+      { id: "plugin-website", class: "card step" },
+      h("h2", {}, "The website it reads"),
+      byPlugin("which website", reveal(c.description, { newlines: false })),
+      st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "website-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
+      hOn(
+        "form",
+        { class: "form", id: "form-website" },
+        { submit: (v) => this.connectWebsite(c, v) },
+        h(
+          "div",
+          { class: "field" },
+          h("label", { for: "f-website" }, "Address"),
+          h("input", { id: "f-website", name: "address", type: "text", required: true, autocomplete: "off", value: String(st?.values?.address ?? c.address ?? ""), placeholder: c.example ? reveal(c.example, { newlines: false }) : "https://example.com" }),
+          h("small", { class: "muted" }, "Saving lets this plugin read this website. Its requests can include details, so name only one you trust."),
+        ),
+        h("button", { type: "submit", id: "website-save" }, "Save"),
+      ),
+    );
+  }
+
+  async connectWebsite(c: CredentialInfo, values: FormValues): Promise<void> {
+    try {
+      await this.#opts.client.connectCredential!(this.#opts.plugin.name, c.name, { address: String(values.address ?? "") });
+      this.#websiteStatus = { kind: "ok", messages: ["Saved."] };
+    } catch (err) {
+      this.#websiteStatus = { kind: "error", messages: errorMessages(err), values };
+    }
+    this.#opts.onChange();
   }
 
   async connectKey(c: CredentialInfo, values: FormValues): Promise<void> {

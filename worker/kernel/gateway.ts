@@ -7,7 +7,7 @@ import { credentialHeaderForbidden, credentialPlaceholder, credentialWire, type 
 import { testMode, type KernelEnv } from "./env.ts";
 import { oauth2AccessToken } from "./oauth.ts";
 import { amzDate, canonicalPath, canonicalQuery, parseSigV4Credential, sha256Hex, signV4, type SigV4Credential } from "./sigv4.ts";
-import { isRecordValue, readSecret } from "./vault.ts";
+import { isRecordValue, readSecret, VaultSealError } from "./vault.ts";
 
 export type HttpConfig = NonNullable<Manifest["http"]>;
 
@@ -116,6 +116,40 @@ export function prepareRequest(plugin: string, http: HttpConfig | null, req: Gat
     ...(req.credential !== undefined ? { credential: req.credential } : {}),
     host,
   };
+}
+
+// The address an Owner gives for manifest http.website, normalized: https,
+// the default port, a public host name, no user name, password or fragment.
+// "example.com/feed" is taken as https. Throws in plain words.
+const PUBLIC_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+export function websiteAddress(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  const bad = new Error("Give the full address of a public website, such as https://example.com/feed.xml.");
+  if (!text || text.length > 500 || /[\s\p{Cc}\p{Cf}]/u.test(text)) throw bad;
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`);
+  } catch {
+    throw bad;
+  }
+  if (u.protocol !== "https:" || u.port || u.username || u.password || !PUBLIC_HOST.test(normalizeHost(u.hostname))) throw bad;
+  u.hash = "";
+  return u.href;
+}
+
+// Kept like the plugin's keys (vault.ts), so an uninstall removes it, under a
+// name no manifest key can have.
+export const WEBSITE = "_website";
+export async function ownWebsite(env: KernelEnv, plugin: string, http: HttpConfig | null): Promise<string | null> {
+  if (!http?.website) return null;
+  try {
+    return await readSecret(env, plugin, WEBSITE);
+  } catch (err) {
+    // Sealed under another VAULT_KEY: as if not set, so an Owner gives it
+    // again and the plugin's other websites still answer.
+    if (err instanceof VaultSealError) return null;
+    throw err;
+  }
 }
 
 // Test-only: route a hostname to a local server. Applied after every check

@@ -107,9 +107,28 @@
       ],
       "additionalProperties": false,
       "properties": {
+        "website": {
+          "description": "Added since 0.7: one website of the business's own, such as its blog, which differs in every workspace. An Owner types its address on the plugin's page; HTTP.get may then read that host too, and HTTP.website() gives the address. label names it, example shows an address. Plain text on one line. Needs the scope http.read. With it, allowedHosts may be empty.",
+          "type": "object",
+          "required": [
+            "label"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "example": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        },
         "allowedHosts": {
           "type": "array",
-          "minItems": 1,
           "maxItems": 16,
           "uniqueItems": true,
           "items": {

@@ -30,13 +30,14 @@ export const isBundle = (b: unknown): b is Bundle => typeof b === "object" && b 
 // items, so a ticket holds one copy of the bundle.
 // `before` (issue #324): on an update, the installed manifest, so the
 // trigger events it adds are marked new.
+const websitesText = (http: NonNullable<Manifest["http"]>) => [...http.allowedHosts, ...(http.website ? [`one website of your own, which an Owner names on its page: ${http.website.label}`] : [])].join(", ");
 async function consentItems(env: KernelEnv, manifest: Manifest, before?: Manifest): Promise<ApprovalItem[]> {
   const items: ApprovalItem[] = effectiveScopes(manifest.scopes).map((name) => {
     const s = SCOPES.find((x) => x.name === name)!;
     return { kind: "text", label: `Permission: ${s.title}`, text: s.consent };
   });
   if (manifest.http) {
-    items.push({ kind: "text", label: "Websites", text: manifest.http.allowedHosts.join(", ") });
+    items.push({ kind: "text", label: "Websites", text: websitesText(manifest.http) });
     for (const c of (manifest.http.credentials ?? []) as { name: string; description: string; hosts: string[]; header?: string; scheme?: string; kind?: "s3-sigv4" }[]) {
       items.push({ kind: "text", label: `Key: ${c.name}`, text: `${c.description} Sent only to: ${c.hosts.join(", ")}, as ${credentialWire(c).header}: ${credentialPlaceholder(c)}${c.kind === "s3-sigv4" ? " (an AWS Signature Version 4 signature the core makes; the key never leaves it)" : ""}.` });
     }

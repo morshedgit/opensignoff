@@ -147,7 +147,7 @@ export type Manifest = {
   name: string;
   version: string;
   scopes: string[];
-  http?: { allowedHosts: string[]; credentials?: Credential[] };
+  http?: { allowedHosts: string[]; credentials?: Credential[]; website?: { label: string; example?: string } };
   events?: { emits?: EmittedEventDecl[]; subscribes?: string[] };
   crons?: { name: string; schedule: string }[];
   // Issue #341 (added since 0.7): the action that answers calls from
@@ -1052,6 +1052,15 @@ function checkManifest(m: Manifest, add: Add): void {
   // backup.destination (issue #351) uploads only to them too.
   const holdsHttp = scopes.has("http.read") || scopes.has("http.write") || scopes.has("media.import") || scopes.has("backup.destination");
   if (holdsHttp && !m.http) add("manifest.http-hosts-required", F, "/http", "http.read, http.write, media.import and backup.destination need http.allowedHosts");
+  const own = m.http?.website;
+  if (m.http && !own && !m.http.allowedHosts.length) add("manifest.http-hosts-required", F, "/http/allowedHosts", "http.allowedHosts names at least one website, unless http.website is declared");
+  if (own) {
+    needScope("http.read", "/http/website", "http.website");
+    for (const k of ["label", "example"] as const) {
+      const v = own[k];
+      if (v !== undefined && (hasHidden(v) || /[\r\n<>]/.test(v) || v.trim() !== v)) add("manifest.http-website", F, `/http/website/${k}`, `http.website.${k} must be plain text on one line: no hidden characters, angle brackets or spaces at either end`);
+    }
+  }
   if (!holdsHttp && m.http) add("manifest.http-without-scope", F, "/http", "http is declared but the plugin holds none of http.read, http.write, media.import and backup.destination");
   for (const [i, cred] of (m.http?.credentials ?? []).entries()) {
     for (const [j, host] of cred.hosts.entries()) {
@@ -2257,6 +2266,8 @@ export type UpgradeReport = BundleReport & {
   addedScopes: string[];
   removedScopes: string[];
   addedHosts: string[];
+  // The update adds http.website: one website an Owner will name.
+  addedWebsite: boolean;
   // Credential names the owner has not connected yet.
   addedCredentials: string[];
   // Existing credentials that will now be sent to a host they were not
@@ -2313,6 +2324,8 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
   const oldScopes = new Set(effectiveScopes(before?.scopes ?? []));
   const newScopes = effectiveScopes(after?.scopes ?? []);
   const oldHosts = new Set(before?.http?.allowedHosts ?? []);
+  // One website an Owner names is reach the update adds.
+  const addedWebsite = !!before && !!after?.http?.website && !before.http?.website;
   const addedScopes = newScopes.filter((s) => !oldScopes.has(s));
   const addedHosts = (after?.http?.allowedHosts ?? []).filter((h) => !oldHosts.has(h));
   // Credentials are compared by name, host set and how they are sent: the
@@ -2373,6 +2386,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     addedScopes,
     removedScopes: [...oldScopes].filter((s) => !newScopes.includes(s)).sort(),
     addedHosts,
+    addedWebsite,
     addedCredentials,
     changedCredentials,
     addedSubscriptions,
@@ -2384,7 +2398,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     changedFileFields,
     removedFileFields,
     changedStore,
-    needsConsent: changedStore || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length + changedFileFields.length > 0,
+    needsConsent: changedStore || addedWebsite || addedScopes.length + addedHosts.length + addedCredentials.length + changedCredentials.length + addedSubscriptions.length + widenedRoles.length + changedFields.length + changedFileFields.length > 0,
   };
 }
 
