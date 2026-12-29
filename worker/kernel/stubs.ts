@@ -39,7 +39,7 @@ import { effectiveScopes, type Manifest } from "../../contract/v0/validate.ts";
 import { emitEvent, pluginLog, type Cause } from "./events.ts";
 import { cancelRun, runStatus, startRun, type Step } from "./workflows.ts";
 import { fakeCore, fakeCoreOn } from "./fake-core.ts";
-import { gatewayFetch, gatewayTransfer, prepareRequest, type GatewayRequest, type HttpConfig, type TransferRequest } from "./gateway.ts";
+import { gatewayFetch, gatewayTransfer, ownWebsite, prepareRequest, type GatewayRequest, type HttpConfig, type TransferRequest } from "./gateway.ts";
 import { askItem, itemStatus, queueSend, sendStatusOf, sendUnder, shareLinkFor } from "./sends.ts";
 import { triggerCatalogue } from "./triggers.ts";
 import { checkPlaceholders, placeholderCheckOf } from "../../contract/v0/placeholders.ts";
@@ -428,7 +428,15 @@ export class HttpStub extends WorkerEntrypoint<KernelEnv, StubProps> {
   async get(request: { url: string; headers?: Record<string, string>; credential?: string }) {
     await admit(this.env, this.ctx.props, "HTTP", "get");
     const req: GatewayRequest = { url: request?.url, method: "GET", headers: request?.headers, credential: request?.credential };
-    return gatewayFetch(this.env, this.ctx.props.plugin, this.ctx.props.http, req);
+    // The website an Owner named (manifest http.website) may be read, and
+    // only read: send, transfer and MEDIA.import keep to allowedHosts.
+    const { plugin, http } = this.ctx.props;
+    const own = await ownWebsite(this.env, plugin, http);
+    return gatewayFetch(this.env, plugin, own ? { ...http!, allowedHosts: [...http!.allowedHosts, new URL(own).hostname] } : http, req);
+  }
+  async website(): Promise<string | null> {
+    await admit(this.env, this.ctx.props, "HTTP", "website");
+    return ownWebsite(this.env, this.ctx.props.plugin, this.ctx.props.http);
   }
   // Gated (http.write requires approval): check and normalize it, queue
   // exactly the request that will be sent, send nothing.

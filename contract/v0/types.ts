@@ -685,6 +685,9 @@ export interface HttpResponse {
 
 export interface HttpRead {
   get(request: HttpGetRequest): Promise<HttpResponse>;
+  // Added since 0.7: the address an Owner gave for manifest http.website
+  // (https), or null while none is set. HTTP.get may read its host.
+  website(): Promise<string | null>;
 }
 export interface HttpWrite {
   // Gated: queued for approval, performed by the kernel after sign-off.

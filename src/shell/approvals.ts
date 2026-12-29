@@ -2268,6 +2268,12 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
         "section",
         { class: "consent" },
         hosts.length ? [h("h3", {}, "Websites it can reach"), hostList(hosts, (host) => c.addedHosts.includes(host) && installed !== null)] : null,
+        m?.http?.website
+          ? [
+              h("h3", {}, "One website of your own"),
+              h("p", {}, "After you approve, an Owner types its address on the plugin's page. It can then read that website, and its requests can include details, so name only one you trust. ", byPlugin("which website", reveal(String(m.http.website.label), { newlines: false })), installed && !c.before?.http?.website ? h("span", { class: "badge state-pending" }, " new") : null),
+            ]
+          : null,
         creds.length
           ? [
               h("h3", {}, "Keys you connect"),
@@ -2783,7 +2789,7 @@ export function rollbackNotice(r: RollbackLabel): VNode {
 export function scopeItem(name: string, m: Manifest | undefined): VNode {
   const scope = SCOPE_BY_NAME.get(name);
   if (!scope) return h("li", {}, h("code", {}, name), " Unknown permission. The validator rejects this bundle.");
-  const http = name.startsWith("http.") && m?.http ? ` Websites: ${m.http.allowedHosts.join(", ")}.` : "";
+  const http = name.startsWith("http.") && m?.http ? ` Websites: ${[...m.http.allowedHosts, ...(m.http.website && name === "http.read" ? ["one of your own, which an Owner names"] : [])].join(", ")}.` : "";
   return h(
     "li",
     { class: "scope" },

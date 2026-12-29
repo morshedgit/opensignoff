@@ -97,7 +97,8 @@ import {
   updateProvider,
 } from "./signin.ts";
 import { parseSigV4Credential } from "./sigv4.ts";
-import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
+import { checkSecret, deleteSecret, isRecordValue, listSecrets, readSecret, storeValue, VaultInputError } from "./vault.ts";
+import { WEBSITE, websiteAddress } from "./gateway.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
 import { createMcpToken, listMcpGrants, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove, setMcpTokenMayBuild } from "./mcp-tokens.ts";
 import { ConsentError, consentFacts, decideConsent, endOAuthGrant } from "./mcp-oauth.ts";
@@ -929,12 +930,13 @@ route("GET", "/plugins/:name/log", OWNER, async (c) => {
 // secret goes in and never comes back out of the API.
 // ---------------------------------------------------------------------------
 
-type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl; kind?: "s3-sigv4" };
+type DeclaredCredential = { name: string; description: string; hosts: string[]; header?: string; scheme?: string; oauth2?: OAuth2Decl; example?: string; kind?: "s3-sigv4" | "website" };
 async function declaredCredentials(c: C, name: string): Promise<DeclaredCredential[] | null> {
   const inst = await installedBundle(c, name);
   if (!inst) return null;
-  const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: DeclaredCredential[] } };
-  return manifest.http?.credentials ?? [];
+  const manifest = JSON.parse((inst.bundle as Bundle)["manifest.json"]) as { http?: { credentials?: DeclaredCredential[]; website?: { label: string; example?: string } } };
+  const own = manifest.http?.website;
+  return [...(manifest.http?.credentials ?? []), ...(own ? [{ name: WEBSITE, description: own.label, hosts: [], kind: "website" as const, ...(own.example ? { example: own.example } : {}) }] : [])];
 }
 
 // The kinds of key an Owner connects, each with the fields it takes and the
@@ -955,6 +957,18 @@ const CREDENTIAL_KINDS: Record<string, CredentialKind> = {
   oauth2: { fields: ["clientId", "clientSecret", "refreshToken"], value: (body) => oauth2Value(body) },
   // Issue #353: an access key the gateway signs with (AWS Signature Version
   // 4). region defaults to auto (Cloudflare R2), service to s3.
+  // The one website of the business's own a plugin may read (manifest
+  // http.website). An address, not a secret: it is shown again.
+  website: {
+    fields: ["address"],
+    value: (body) => {
+      try {
+        return websiteAddress(body.address);
+      } catch (err) {
+        throw new VaultInputError(err instanceof Error ? err.message : "The address is not valid.");
+      }
+    },
+  },
   "s3-sigv4": {
     fields: ["accessKeyId", "secretAccessKey", "region", "service"],
     value: (body) => {
@@ -966,24 +980,26 @@ const CREDENTIAL_KINDS: Record<string, CredentialKind> = {
     },
   },
 };
-const kindOf = (d: DeclaredCredential): string => (d.kind === "s3-sigv4" ? "s3-sigv4" : d.oauth2 ? "oauth2" : "secret");
+const kindOf = (d: DeclaredCredential): string => (d.kind ? d.kind : d.oauth2 ? "oauth2" : "secret");
 
 route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
   const name = c.req.param("name")!;
   const declared = await declaredCredentials(c, name);
   if (!declared) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const connected = new Map((await listSecrets(c.env, name)).map((s) => [s.name, s]));
+  const address = connected.has(WEBSITE) ? await readSecret(c.env, name, WEBSITE) : null;
   return c.json({
     credentials: declared.map((d) => ({
       name: d.name,
       description: d.description,
       hosts: d.hosts,
       // How the gateway sends the key (issue #14), with a placeholder for it.
-      sentAs: `${credentialWire(d).header}: ${credentialPlaceholder(d)}`,
+      sentAs: d.kind === "website" ? "" : `${credentialWire({ ...d, kind: d.kind }).header}: ${credentialPlaceholder({ ...d, kind: d.kind })}`,
       // Issue #352: what the Owner connects: the kind and its fields.
       kind: kindOf(d),
       fields: CREDENTIAL_KINDS[kindOf(d)].fields,
       ...(d.oauth2 ? { oauth2: { tokenUrl: d.oauth2.tokenUrl } } : {}),
+      ...(d.kind === "website" ? { example: d.example, address } : {}),
       connected: connected.has(d.name),
       ...(connected.has(d.name) ? { updatedAt: connected.get(d.name)!.updatedAt, updatedBy: connected.get(d.name)!.updatedBy } : {}),
     })),

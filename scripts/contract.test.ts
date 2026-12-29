@@ -196,6 +196,18 @@ describe("manifest.json cross-field rules", () => {
     expectOnly(mutate((p) => (p.manifest.events.subscribes = ["crm.contact.created"])), "manifest.scope-missing", { path: "/events/subscribes" }));
   test("workflows without workflows.run", () =>
     expectOnly(mutate((p) => (p.manifest.scopes = p.manifest.scopes.filter((s: string) => s !== "workflows.run"))), "manifest.scope-missing", { path: "/workflows" }));
+  test("http.website: one website an Owner names, with or without allowedHosts; needs http.read, plain words, and consent when an update adds it", () => {
+    const withSite = (website: unknown, hosts: string[] = [], scope = "http.read") => mutate((p) => { p.manifest.scopes.push(scope); p.manifest.http = { allowedHosts: hosts, website }; });
+    assert.deepEqual(validateBundle(withSite({ label: "Your blog", example: "https://example.com/feed" })).errors, []);
+    assert.deepEqual(validateBundle(withSite({ label: "Your blog" }, ["api.example.com"])).errors, []);
+    expectOnly(withSite(undefined), "manifest.http-hosts-required", { path: "/http/allowedHosts" });
+    expectOnly(withSite({ label: "Your\u202eblog" }), "manifest.http-website", { path: "/http/website/label" });
+    expectOnly(withSite({ label: "Your blog" }, [], "http.write"), "manifest.scope-missing", { path: "/http/website" });
+    const bump = (b: Bundle) => ({ ...b, "manifest.json": JSON.stringify({ ...JSON.parse(b["manifest.json"]), version: "99.0.0" }) });
+    assert.equal(validateUpgrade(withSite(undefined, ["api.example.com"]), bump(withSite({ label: "Your blog" }, ["api.example.com"]))).needsConsent, true);
+    assert.equal(validateUpgrade(withSite({ label: "Your blog" }), bump(withSite({ label: "Your blog" }))).needsConsent, false);
+  });
+
   test("http scope without an allowlist", () => expectOnly(mutate((p) => p.manifest.scopes.push("http.read")), "manifest.http-hosts-required", { path: "/http" }));
   test("allowlist without an http scope", () => expectOnly(mutate((p) => (p.manifest.http = { allowedHosts: ["api.example.com"] })), "manifest.http-without-scope", { path: "/http" }));
   test("credential for a host outside the allowlist", () =>

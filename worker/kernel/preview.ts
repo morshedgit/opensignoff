@@ -509,6 +509,10 @@ export class PreviewHttpStub extends PreviewStub {
     allow(this.ctx.props, "HTTP", "get");
     return Promise.reject(new Error("HTTP.get is not available in a preview: nothing leaves the preview"));
   }
+  website(): Promise<null> {
+    allow(this.ctx.props, "HTTP", "website");
+    return Promise.resolve(null);
+  }
   // Checked like a real send (host allowlist, credential names), recorded,
   // never sent.
   send(request: { url: string; method: "POST" | "PUT" | "PATCH" | "DELETE"; headers?: Record<string, string>; body?: string; credential?: string; purpose: string }) {

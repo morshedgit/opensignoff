@@ -401,7 +401,8 @@
       "name": "http.read",
       "binding": "HTTP",
       "methods": [
-        "get"
+        "get",
+        "website"
       ],
       "implies": [],
       "effect": "read",

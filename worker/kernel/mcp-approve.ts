@@ -130,6 +130,7 @@ function installLines(p: Record<string, unknown>): string[] | null {
     `Install ${String(m.displayName)} version ${String(m.version)} by ${String(m.author?.name)}.`,
     `Permissions: ${list(scopes)}`,
     `Websites it may call: ${list(hosts)}`,
+    ...(m.http?.website ? [`It may also read one website of your own, which an Owner names on its page: ${String(m.http.website.label)}`] : []),
     `Keys it asks for: ${creds.length ? "" : "none"}`,
     ...credLines,
     // Issue #324: each in plain words, with its key.
