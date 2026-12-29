@@ -203,6 +203,14 @@ describe("the install card and Settings, Appearance", () => {
     assert.throws(() => previewFrame("/api/theme/sample?t=a&b=c", "t", "c"), /only show/);
   });
 
+  test("the card of a design that covers the app says so, and how to open the app without it", () => {
+    const b: Bundle = { ...themeBundle(undefined as never), "kit.css": ".kit-a{color:red}" };
+    b["manifest.json"] = JSON.stringify({ ...JSON.parse(b["manifest.json"]), kit: "app" });
+    const text = textContent(byId(bundleView(null, b), "bundle-kit"));
+    assert.match(text, /every screen, approvals and sign-in included.*open the app with \/\?plain/);
+    assert.doesNotMatch(text, /\$\{/);
+  });
+
   test("a theme with a wrong value: its card says the validator refused it and draws no sample", () => {
     const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "red" } } };
     const card = bundleView(null, themeBundle(low));

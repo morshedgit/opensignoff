@@ -2,7 +2,7 @@
 // (docs/playbooks/review-a-plugin.md). The core asks that one was done for
 // exactly these files (their hash) and shows it on the approval. It never
 // judges what the review says: a concern left open is for the person to read.
-export type ReviewConcern = { principle: number; concern: string; reason: string };
+export type ReviewConcern = { principle: number; guideline?: number; concern: string; reason: string };
 export type PluginReview = { bundleHash: string; reviewer: string; sawPictures: boolean; summary: string; concerns: ReviewConcern[] };
 
 const text = (max: number) => ({ type: "string", minLength: 1, maxLength: max });
@@ -23,7 +23,7 @@ export const reviewSchema = {
         type: "object",
         required: ["principle", "concern", "reason"],
         additionalProperties: false,
-        properties: { principle: { type: "integer", minimum: 1, maximum: 10 }, concern: text(400), reason: text(400) },
+        properties: { principle: { type: "integer", minimum: 1, maximum: 10 }, guideline: { type: "integer", minimum: 1, maximum: 18, description: "For a design: the guideline of change-the-design it breaks." }, concern: text(400), reason: text(400) },
       },
     },
   },

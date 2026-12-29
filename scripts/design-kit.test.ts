@@ -18,7 +18,9 @@ import type { ShellApproval } from "../src/shell/client.ts";
 import { OWN_TINTS } from "../contract/v0/theme.ts";
 
 test("the catalog's kit is allowed as it is", () => {
-  assert.deepEqual(kitCssProblems(readCatalog().find((c) => c.name === "design-kit")!.bundle["kit.css"]), []);
+  const css = readCatalog().find((c) => c.name === "design-kit")!.bundle["kit.css"];
+  assert.deepEqual(kitCssProblems(css), []);
+  assert.deepEqual(kitCssProblems(css.replace(/\n/g, "\r\n")), [], "with another system's line ends");
 });
 
 test("a kit is free to style anything", () => {
@@ -26,7 +28,7 @@ test("a kit is free to style anything", () => {
 });
 
 test("negative: a kit that loads from elsewhere, ends its element or is broken is refused", () => {
-  for (const css of ["@import url(https://example.com/x.css);", '@import "https://example.com/x.css";', ".kit-a{background:url(https://example.com/x.png)}", '.kit-a{background:url("//example.com/x.png")}', '.kit-a{background:image-set("https://example.com/x.png" 1x)}', '.kit-a{background:-webkit-image-set("https://example.com/x.png" 1x)}', "@font-face{font-family:x;src:url(https://example.com/x.woff2)}", ".kit-a{background:u\\72l(https://example.com/x.png)}", ".a{color:red}</style><script>", ".a{color:red}} .b{color:red}", ".a{color:red", `.a{color:red}${" ".repeat(KIT_BYTES)}`])
+  for (const css of ["@import url(https://example.com/x.css);", '@import "https://example.com/x.css";', ".kit-a{background:url(https://example.com/x.png)}", '.kit-a{background:url("//example.com/x.png")}', '.kit-a{background:image-set("https://example.com/x.png" 1x)}', '.kit-a{background:-webkit-image-set("https://example.com/x.png" 1x)}', "@font-face{font-family:x;src:url(https://example.com/x.woff2)}", ".kit-a{background:u\\72l(https://example.com/x.png)}", ".a{color:red}</style><script>", ".a{color:red}} .b{color:red}", ...["\r", "\f"].map((c) => `.kit-a{--a:"x${c}}}body{background:url(https://example.com/x)}@layer z{a{--b:${c}"}`), ".a{color:red", `.a{color:red}${" ".repeat(KIT_BYTES)}`])
     assert.notEqual(kitCssProblems(css).length, 0, css.slice(0, 70));
 });
 
@@ -99,6 +101,7 @@ test("negative: a layout the app can't draw is refused", () => {
     [contact([{ html: "<b>x</b>" }]), /a block is/],
     [contact(["title"], { hide: ["title"] }), /both placed and hidden/],
     [{ payroll: { blocks: ["title"] } }, /not a screen/],
+    [contact([Array.from({ length: 5000 }).reduce<unknown>((b) => ({ card: "", blocks: [b] }), "title")]), /at most 20 deep/],
   ] as const) assert.match(why(screens).join("; "), said);
 });
 
@@ -159,7 +162,9 @@ test("an update says what changed: never nothing, when something a person would 
   assert.match(update(files(), files({ version: "1.0.1" })), /Its code changed\. It asks for no new permissions\./);
   const screenDecl = { experiences: [{ id: "panel", title: "Scores", mount: "contact.panel" }] };
   assert.match(update(files(), files(screenDecl)), /New or changed screens of its own inside the app: Scores/);
-  assert.match(update(files(screenDecl, { "experiences/panel.js": "1" }), files(screenDecl, { "experiences/panel.js": "2" })), /The code of its own screens inside the app changed/);
+  assert.match(update(files(screenDecl, { "experiences/panel.js": "1" }), files(screenDecl, { "experiences/panel.js": "2" })), /Run new code on its own screens inside the app: Scores/);
+  const two = { experiences: [...screenDecl.experiences, { id: "more", title: "More", mount: "contact.panel" }] };
+  assert.match(update(files(screenDecl, { "experiences/panel.js": "1" }), files(two, { "experiences/panel.js": "2", "experiences/more.js": "1" })), /New or changed screens of its own inside the app: More.*Run new code on its own screens inside the app: Scores/);
   const theme = (accent: string) => ({ theme: { colors: { light: { accent } }, fonts: { google: ["Inter"] } } });
   assert.match(update(files(), files(theme("#111111"))), /colours and fonts.*Load fonts from Google for everyone who opens the app: Inter/);
   assert.match(update(files(theme("#111111")), files(theme("#222222"))), /colours and fonts/);
@@ -216,5 +221,6 @@ test("the approval of a design says what it covers and what it leaves out", () =
   const next = files({ kit: "app", layout: { screens: { approval: { blocks: ["ask"], hide: ["risks"] } } } }, { "kit.css": "" });
   const text = said({ kind: "plugin_install", next });
   assert.match(text, /every screen looks, approvals and sign-in included/);
+  assert.match(said({ kind: "plugin_install", next: files({ layout: { screens: { approval: { blocks: [{ fold: "More", blocks: ["risks"] }] } } } }) }), /It folds away: What is new or risky on One approval/);
   assert.match(text, /Rearrange these screens: One approval\. It leaves out: What is new or risky on One approval/);
 });

@@ -113,6 +113,8 @@ const mac = /Mac|iPhone|iPad/.test((navigator as Navigator & { userAgentData?: {
 // one of them hides what a person needs (docs/shell.md section 3e).
 const plain = new URLSearchParams(location.search).has("plain");
 if (plain) document.getElementById("os-theme")?.remove();
+// The kernel leaves the look out of frames, cards and lists too.
+document.cookie = `os_plain=${plain ? "1" : ""}; path=/; samesite=strict${plain ? "" : "; max-age=0"}${location.protocol === "https:" ? "; secure" : ""}`;
 
 const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   mac,

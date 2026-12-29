@@ -1049,14 +1049,14 @@
       }
     },
     "kit": {
-      "description": "A design kit: the bundle holds kit.css, one stylesheet of ready-made parts (a card, a button, a status) that the app gives to every plugin's cards, Views and experience frames, beside the theme's --os-* variables. true: only what plugins draw. \"app\": also every screen of the app, approvals and sign-in included, as it is written; follow docs/playbooks/change-the-design.md. An optional parts.json holds an example of each part for Settings, Appearance, Components. One kit is active at a time, chosen by the Owner like a theme; installing one makes it the active one.",
+      "description": "A design kit: the bundle holds kit.css, one stylesheet of ready-made parts (a card, a button, a status) that the app gives to every plugin's cards, Views and experience frames, beside the theme's --os-* variables. true: only what plugins draw. \"app\": also every screen of the app, approvals and sign-in included, as it is written; follow docs/playbooks/change-the-design.md. An optional parts.json holds an example of each part for Settings, Appearance, Components: [{ name, title, use?, html, for? }]. A part with for: \"items\" is a template a layout can draw a list with (layout.screens, as): one element in its html has the class each and is drawn once per line, with {{title}}, {{text}} and {{when}} in its text and {{tone}} (good, wait or bad) in a class; the app fills them in. Home's sends and plugins and a contact's fields are such lists. One kit is active at a time, chosen by the Owner like a theme; installing one makes it the active one.",
       "enum": [
         true,
         "app"
       ]
     },
     "theme": {
-      "description": "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo; and (added since 0.7, issue #277) the default mode, warning, canvas and strong-border colours, ink primary buttons, density, letter-spacing, figures and a small radius. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, and the text colours (text, muted, accent, danger, success) must meet WCAG AA (4.5:1) on the background and on the surface in both modes, or the bundle is refused. Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
+      "description": "Design values for the app (issue #259): colours for light and dark, fonts, a type scale, a spacing scale, a corner radius, shadows and a logo; and (added since 0.7, issue #277) the default mode, warning, canvas and strong-border colours, ink primary buttons, density, letter-spacing, figures and a small radius. Values only: no selectors, no free CSS, no url(). Each value is checked by its type, but not whether it reads well: aim for a contrast of 4.5:1 for text in both modes (docs/playbooks/change-the-design.md). Installing it is an Owner sign-off; the Owner chooses the one active theme. The app applies it as --os-* CSS custom properties, also in plugin View frames.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1119,11 +1119,11 @@
                   "$ref": "#/$defs/themeColor"
                 },
                 "warning": {
-                  "description": "Optional: the waiting and pending colour; text, so it must meet WCAG AA on the background and the surface (and the canvas).",
+                  "description": "Optional: the waiting and pending colour; text, so aim for 4.5:1 on the background and the surface (and the canvas).",
                   "$ref": "#/$defs/themeColor"
                 },
                 "canvas": {
-                  "description": "Optional: the content panel's colour, when it differs from the background; the text colours must meet WCAG AA on it.",
+                  "description": "Optional: the content panel's colour, when it differs from the background; aim for 4.5:1 for the text colours on it.",
                   "$ref": "#/$defs/themeColor"
                 },
                 "borderStrong": {
@@ -1171,11 +1171,11 @@
                   "$ref": "#/$defs/themeColor"
                 },
                 "warning": {
-                  "description": "Optional: the waiting and pending colour; text, so it must meet WCAG AA on the background and the surface (and the canvas).",
+                  "description": "Optional: the waiting and pending colour; text, so aim for 4.5:1 on the background and the surface (and the canvas).",
                   "$ref": "#/$defs/themeColor"
                 },
                 "canvas": {
-                  "description": "Optional: the content panel's colour, when it differs from the background; the text colours must meet WCAG AA on it.",
+                  "description": "Optional: the content panel's colour, when it differs from the background; aim for 4.5:1 for the text colours on it.",
                   "$ref": "#/$defs/themeColor"
                 },
                 "borderStrong": {
@@ -1293,7 +1293,7 @@
           "additionalProperties": false,
           "properties": {
             "primary": {
-              "description": "accent (the default): primary buttons in the accent colour. ink: filled with the text colour, labelled in the background colour; that pair must meet WCAG AA.",
+              "description": "accent (the default): primary buttons in the accent colour. ink: filled with the text colour, labelled in the background colour; aim for 4.5:1 for that pair.",
               "type": "string",
               "enum": [
                 "accent",

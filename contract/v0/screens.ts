@@ -71,6 +71,8 @@ export type Arrangement = {
 };
 export type ScreensDecl = Record<string, Arrangement>;
 
+// Far more than a screen needs; past it a browser may run out of stack.
+const MAX_DEPTH = 20;
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const only = (v: Record<string, unknown>, keys: readonly string[]) => Object.keys(v).every((k) => keys.includes(k));
 
@@ -102,7 +104,8 @@ export function screenProblems(screens: unknown): { path: string; message: strin
         else if (!screen.pieces[name].items) bad(`${name} is not a list of lines, which a component draws; as is for ${Object.entries(screen.pieces).filter(([, x]) => x.items).map(([n]) => n).join(", ") || "no piece of this screen"}`, path);
       }
     };
-    const walk = (blocks: unknown, path: string): void => {
+    const walk = (blocks: unknown, path: string, depth = 0): void => {
+      if (depth > MAX_DEPTH) return bad(`blocks nest at most ${MAX_DEPTH} deep`, path);
       if (!Array.isArray(blocks)) return bad("blocks is a list", path);
       blocks.forEach((b: unknown, i) => {
         const here = `${path}/${i}`;
@@ -113,14 +116,14 @@ export function screenProblems(screens: unknown): { path: string; message: strin
           const cols = b.columns;
           if (!Array.isArray(cols) || !cols.length) return bad("columns is a list of lists of blocks", here);
           if (b.wide !== undefined && !(Number.isInteger(b.wide) && (b.wide as number) >= 0 && (b.wide as number) < cols.length)) bad("wide is the number of the column that takes more room, from 0", here);
-          return cols.forEach((c, j) => walk(c, `${here}/columns/${j}`));
+          return cols.forEach((c, j) => walk(c, `${here}/columns/${j}`, depth + 1));
         }
         for (const kind of ["card", "fold"] as const) {
           if (!(kind in b)) continue;
           if (!only(b, [kind, "blocks"])) return bad(`a ${kind} is { ${kind}: "<heading>", blocks: [...] }`, here);
           const text = b[kind];
           if (typeof text !== "string" || (kind === "fold" && text === "")) bad(`${kind} is its heading`, here);
-          return walk(b.blocks, `${here}/blocks`);
+          return walk(b.blocks, `${here}/blocks`, depth + 1);
         }
         bad("a block is a piece's name, { piece, as }, { columns }, { card, blocks } or { fold, blocks }", here);
       });

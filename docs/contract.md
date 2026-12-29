@@ -93,7 +93,7 @@ Added since 0.7 (issue #259; `contract/v0/theme.ts` holds the table the validato
 | Key | Values |
 |-----|--------|
 | `colors.light`, `colors.dark` (required) | `background`, `surface`, `text`, `muted`, `accent`, `danger`, `success`, `border`, each an opaque hex colour (`#rgb` or `#rrggbb`) |
-| `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads (weight 400; every visitor's browser then contacts Google, docs/kernel.md section 26). Symbol and redaction fonts (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused. The sign-off card, its decision and Settings, Appearance keep the app's own fonts |
+| `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads (weight 400; every visitor's browser then contacts Google, docs/kernel.md section 26). |
 | `type` | `xs`, `sm`, `base`, `lg`, `xl`, `xxl`: px or rem |
 | `space` | `xs`, `sm`, `md`, `lg`, `xl`: px or rem |
 | `radius` | px or rem |
@@ -105,8 +105,8 @@ Also optional, added since 0.7 (issue #277):
 | Key | Values | The app uses it for |
 |-----|--------|---------------------|
 | `mode` | `system` (the default), `light`, `dark` | The appearance a person sees until they choose one in Settings, Appearance (remembered per browser) |
-| `colors.<mode>.warning` | hex; must reach AA on `background`, `surface` (and `canvas`) | Waiting and pending badges and counts. Without it: the text colour on a soft amber, as before |
-| `colors.<mode>.canvas` | hex; the text colours and `warning` must reach AA on it | The content panel beside the menu (`--os-canvas`). Without it: no panel is painted, and `--os-canvas` is the surface |
+| `colors.<mode>.warning` | hex; text, so aim for 4.5:1 on `background`, `surface` (and `canvas`) | Waiting and pending badges and counts. Without it: the text colour on a soft amber, as before |
+| `colors.<mode>.canvas` | hex; aim for 4.5:1 for the text colours on it | The content panel beside the menu (`--os-canvas`). Without it: no panel is painted, and `--os-canvas` is the surface |
 | `colors.<mode>.borderStrong` | hex | Input and button borders, and button hover borders. Without it: the plain border, and `muted` for hover (`--os-border-strong`) |
 | `buttons.primary` | `accent` (the default) or `ink` | `ink` fills primary buttons with the text colour, labelled in the background colour |
 | `density` | `comfortable` (the default) or `compact` | Compact: 32 px menu rows, 34 px buttons, 38 px inputs, 6 px table row padding (comfortable: 44, 44, 40, 10) |

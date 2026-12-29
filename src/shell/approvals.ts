@@ -602,10 +602,6 @@ export class ApprovalInbox {
   }
 }
 
-// Issue #331: on a closed line, the card fields the item's kind declares
-// (the plugin's own choice of what matters), as the kernel's summary carries
-// them: plugin text, marked so, a long one cut. The open card shows each in
-// full.
 function safeHeadline(a: ShellApproval): string {
   try {
     return headline(a);

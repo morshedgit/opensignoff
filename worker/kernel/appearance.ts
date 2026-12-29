@@ -37,6 +37,11 @@ export type Appearance = {
   kits: { name: string; displayName: string }[];
 };
 
+// The browser's cookie for /?plain (src/shell/app.ts): the app without what
+// plugins say of its look. Only how a page is drawn hangs on it.
+export const isPlain = (cookies: string | undefined): boolean => (cookies ?? "").split(";").some((x) => x.trim() === "os_plain=1");
+export const withoutLook = (a: Appearance): Appearance => ({ ...a, theme: null, layout: null, kit: null });
+
 const declares = (m: Manifest, slot: Slot) => m[slot] !== undefined;
 
 export async function readAppearance(env: KernelEnv): Promise<Appearance> {
@@ -141,7 +146,7 @@ export function frameStyle(theme: ThemeDecl | null, kit = ""): string {
 
 // The active kit's stylesheet, "" without one. It passed kitErrors when its
 // install was asked for; it is checked again as it is read. Kept by its text.
-const appKit = (): Record<string, string> => CATALOG.find((c) => c.name === "design-kit")?.bundle ?? {};
+export const appKit = (): Record<string, string> => CATALOG.find((c) => c.name === "design-kit")?.bundle ?? {};
 const kitCache = new Map<string, string>();
 export async function kitCss(env: KernelEnv, a: Appearance): Promise<string> {
   if (!a.kit) return "";

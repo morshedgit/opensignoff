@@ -1069,11 +1069,14 @@ export function sanitizeCard(html: unknown): CardResult {
 // can't end the <style> element it is put in.
 export const KIT_BYTES = 200 * 1024;
 const LOADS = new Set(["image", "image-set", "src", "cross-fade", "element"]);
-export function kitCssProblems(css: string): CardProblem[] {
+export function kitCssProblems(text: string): CardProblem[] {
   const problems = new Problems();
+  const css = text.replace(/\r\n/g, "\n");
   if (new TextEncoder().encode(css).length > KIT_BYTES) problems.add("kit.too-large", `A kit's stylesheet can be at most ${KIT_BYTES / 1024} KB.`, "kit.css");
   if (problems.list.length) return problems.list;
   const where = locator(css);
+  // A lone carriage return or a form feed ends a string in a browser, unseen.
+  if (CONTROL.test(css) || BIDI.test(css)) problems.add("css.syntax", "The stylesheet holds a control or bidi character.", "kit.css");
   if (css.includes("\\")) problems.add("css.syntax", "A backslash escape can hide an address: write the character itself.", where(css.indexOf("\\")));
   if (css.includes("</")) problems.add("css.syntax", "`</` is not allowed in a stylesheet.", where(css.indexOf("</")));
   const toks = problems.list.length ? null : tokenizeCss(css, problems, where);

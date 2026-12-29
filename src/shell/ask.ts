@@ -3,7 +3,7 @@
 // never by a plugin; a plugin's own words in it (an item's name) are marked.
 // Everything else about the request is under Details (approvals.ts).
 import { knownTrigger, SCOPES, triggerText } from "../../contract/v0/validate.ts";
-import { SCREENS, type ScreensDecl } from "../../contract/v0/screens.ts";
+import { SCREENS, type Block, type ScreensDecl } from "../../contract/v0/screens.ts";
 import { bundleChanges, consentLines, hiddenLines } from "./approvals.ts";
 import type { ShellApproval, ShellApprovalSummary } from "./client.ts";
 import { h, type Child } from "./vdom.ts";
@@ -150,7 +150,7 @@ export function askOf(a: ShellApproval): Ask {
       if (p.deleteData === true) risks.push({ text: "Its data is deleted at once. This can't be undone.", bad: true });
       if (need.length) risks.push({ text: `${need.map((u) => one(u.displayName ?? u.plugin)).join(", ")} ${need.length === 1 ? "uses" : "use"} it and will lose what ${need.length === 1 ? "it gets" : "they get"} from it.`, bad: true });
       const ends = (p as { listEnds?: unknown }).listEnds;
-      if (Array.isArray(ends) && ends.length) risks.push({ text: `${count(ends.length, "approved automation")} that show its lists stop.`, bad: true });
+      if (Array.isArray(ends) && ends.length) risks.push({ text: ends.length === 1 ? "1 approved automation that shows its lists stops." : `${count(ends.length, "approved automation")} that show its lists stop.`, bad: true });
       if (Array.isArray(p.livePages) && p.livePages.length) risks.push({ text: `${count(p.livePages.length, "live page")} it published ${p.livePages.length === 1 ? "is" : "are"} taken down.` });
       if (num(p.pendingTickets)) risks.push({ text: `${count(p.pendingTickets, "approval")} it is waiting for ${num(p.pendingTickets) === 1 ? "is" : "are"} withdrawn.` });
       if (num(p.runningWorkflows)) risks.push({ text: `${count(p.runningWorkflows, "follow-up")} it is running ${num(p.runningWorkflows) === 1 ? "stops" : "stop"}.` });
@@ -170,7 +170,16 @@ export function askOf(a: ShellApproval): Ask {
 function screensOf(screens: ScreensDecl): string {
   const known = Object.entries(screens).filter(([id]) => Object.hasOwn(SCREENS, id));
   const out = known.flatMap(([id, s]) => (s.hide ?? []).map((n) => `${SCREENS[id].pieces[n]?.title ?? one(n)} on ${SCREENS[id].title}`));
-  return `Rearrange these screens: ${known.map(([id]) => SCREENS[id].title).join(", ")}${out.length ? `. It leaves out: ${out.join(", ")}` : ""}`;
+  const inFold = (id: string, blocks: readonly Block[], folded: boolean): string[] =>
+    (Array.isArray(blocks) ? blocks : []).flatMap((b) => {
+      if (typeof b === "string" || "piece" in b) {
+        const p = SCREENS[id].pieces[typeof b === "string" ? b : b.piece];
+        return folded && p && (p.rule === "top" || p.rule === "show") ? [`${p.title} on ${SCREENS[id].title}`] : [];
+      }
+      return "columns" in b ? b.columns.flatMap((x: Block[]) => inFold(id, x, folded)) : inFold(id, b.blocks, folded || "fold" in b);
+    });
+  const folds = known.flatMap(([id, s]) => inFold(id, s.blocks, false));
+  return `Rearrange these screens: ${known.map(([id]) => SCREENS[id].title).join(", ")}${out.length ? `. It leaves out: ${out.join(", ")}` : ""}${folds.length ? `. It folds away: ${folds.join(", ")}` : ""}`;
 }
 
 type PluginPayload = Extract<ShellApproval["payload"], { kind: "plugin_install" | "plugin_upgrade" }>;
@@ -200,7 +209,7 @@ function askPlugin(p: PluginPayload): Ask {
   }
   if (upgrade && Array.isArray(p.usesLosses) && p.usesLosses.length) bad(`${p.usesLosses.map((u) => one(u.displayName ?? u.plugin)).join(", ")} ${p.usesLosses.length === 1 ? "loses" : "lose"} something they get from it.`);
   const ends = upgrade ? p.listEnds : undefined;
-  if (Array.isArray(ends) && ends.length) bad(`${count(ends.length, "approved automation")} that show its lists stop.`);
+  if (Array.isArray(ends) && ends.length) bad(ends.length === 1 ? "1 approved automation that shows its lists stops." : `${count(ends.length, "approved automation")} that show its lists stop.`);
   if (upgrade && isObj(p.sendApprovals) && num(p.sendApprovals.end)) bad(`${count(p.sendApprovals.end, "approved send")} ${num(p.sendApprovals.end) === 1 ? "ends" : "end"}.`);
   if (upgrade && isObj(p.rollback) && Array.isArray(p.rollback.newerMigrations) && p.rollback.newerMigrations.length) bad("It goes back to earlier code, but its data was changed for the newer version, so it may fail. Check it after approving.");
   else if (upgrade && isObj(p.rollback)) add("It goes back to earlier code. Its data stays as it is now.");
@@ -225,7 +234,8 @@ function askPlugin(p: PluginPayload): Ask {
   const old = before?.experiences ?? [];
   const screens = (m?.experiences ?? []).filter((e) => was(old.find((o) => o.id === e.id)) !== was(e));
   if (screens.length) add([`${upgrade ? "New or changed" : "Show"} screens of its own inside the app: `, screens.map((e, i) => [i ? ", " : "", theirs(e.title)])]);
-  if (upgrade && screens.length === 0 && (m?.experiences ?? []).some((e) => p.installed[`experiences/${e.id}.js`] !== p.next[`experiences/${e.id}.js`])) add("The code of its own screens inside the app changed");
+  const recoded = upgrade ? (m?.experiences ?? []).filter((e) => !screens.includes(e) && p.installed[`experiences/${e.id}.js`] !== p.next[`experiences/${e.id}.js`]) : [];
+  if (recoded.length) add(["Run new code on its own screens inside the app: ", recoded.map((e, i) => [i ? ", " : "", theirs(e.title)])]);
   // Values it says no visitor typed may stand in an email's subject.
   const makes = (x: typeof m) => (x?.events?.emits ?? []).flatMap((e) => (typeof e === "object" && e !== null ? ((e as { ownValues?: string[] }).ownValues ?? []).map((n) => `${(e as { type: string }).type}: ${n}`) : []));
   const values = makes(m).filter((x) => !makes(before).includes(x));
@@ -237,7 +247,10 @@ function askPlugin(p: PluginPayload): Ask {
   }
   const css = (b: Record<string, unknown> | null) => was([b?.["kit.css"], b?.["parts.json"]]);
   if (m?.kit && (m.kit !== before?.kit || css(upgrade ? p.installed : null) !== css(p.next))) add(m.kit === "app" ? "Change how every screen looks, approvals and sign-in included" : "Change how what plugins draw looks");
-  if (m?.layout && was(m.layout) !== was(before?.layout)) add(m.layout.screens ? screensOf(m.layout.screens) : "Rearrange the menu and Home");
+  if (m?.layout && was(m.layout) !== was(before?.layout)) {
+    if (m.layout.screens) add(screensOf(m.layout.screens));
+    if (m.layout.sections || m.layout.home || m.layout.lists) add("Rearrange the menu, the cards on Home or how lists are shown");
+  }
   if (upgrade && ((before?.theme && !m?.theme) || (before?.kit && !m?.kit) || (before?.layout && !m?.layout))) add("It no longer changes the look: what it set goes back to the app's own");
   if (upgrade && c.needsConsent && !risks.length) add("Something in it needs your yes. Details say what.");
   const r = isObj(p.review) ? p.review : null;

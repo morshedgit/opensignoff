@@ -11,7 +11,7 @@ import manifestSchema from "../../contract/v0/manifest.schema.json" with { type:
 import uiSchema from "../../contract/v0/ui.schema.json" with { type: "json" };
 import type { ContactInput, InboundRequest, JsonValue } from "../../contract/v0/types.ts";
 import { BODY_MAX_BYTES as INBOUND_BODY_MAX_BYTES, IDEMPOTENCY_MAX_CHARS, INBOUND_PATH, INBOUND_TIMEOUT_MS, inboundTarget, jsonWithin, originProblem, parseQuery, REFUSALS as INBOUND_REFUSALS, takeBotFields } from "./inbound.ts";
-import { kitCss, kitErrors, readAppearance } from "./appearance.ts";
+import { appKit, kitCss, kitErrors, readAppearance } from "./appearance.ts";
 import { reviewProblem, reviewSchema, type PluginReview } from "./plugin-review.ts";
 import { bundleHash } from "./supervisor.ts";
 import { SCREENS } from "../../contract/v0/screens.ts";
@@ -474,7 +474,7 @@ async function getContract(ctx: ToolContext) {
       screens: { use: "The app's own screens and their pieces. A plugin's layout.screens arranges them (docs/contract.md section 3). rule and plain are strict guidelines for you, not checks in the app: get_playbook change-the-design says what each means.", list: SCREENS },
       kit: css
         ? { plugin: look.kit!.plugin, use: "Write plain HTML with these class names in cards and Views before you style anything yourself, and name this plugin in manifest uses.", css: untrustedText(css, "plugin") }
-        : { use: "No design kit is active. The catalog has one (request_install with catalog: design-kit)." },
+        : { use: "No design kit is active, so what plugins draw with these class names shows unstyled. The app's own screens use the parts below; the catalog has them for plugins (request_install with catalog: design-kit).", css: appKit()["kit.css"], parts: appKit()["parts.json"] },
     },
     steps: ["get_contract", "validate_plugin", "preview_plugin", "preview_call_action (optional)", "a review by an agent that did not build it (get_playbook review-a-plugin)", "request_install or request_upgrade", "it is approved in the inbox, or with approve on a token allowed to approve"],
   };

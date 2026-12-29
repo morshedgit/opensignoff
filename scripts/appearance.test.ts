@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
-import { AA, AREA_ICONS, contrast, DEFAULT_THEME, inkHover, DENSITIES, googleFontsHref, LIST_VIEWS, NUMBER_STYLES, OPTIONAL_COLORS, PRIMARY_BUTTONS, softTint, THEME_COLORS, THEME_MODES, themeCss, themeProblems, themeVars, trackingEm, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
+import { AA, AREA_ICONS, contrast, DEFAULT_THEME, DENSITIES, googleFontsHref, LIST_VIEWS, NUMBER_STYLES, OPTIONAL_COLORS, PRIMARY_BUTTONS, softTint, THEME_COLORS, THEME_MODES, themeCss, themeProblems, themeVars, trackingEm, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
 import { appStylesheet } from "../worker/kernel/appearance.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { startKernel, type Started } from "./harness.ts";
@@ -109,6 +109,17 @@ describe("a theme plugin", () => {
     const a = (await A.get("/appearance", staff)).body;
     assert.equal(a.theme.plugin, "ocean");
     assert.deepEqual(a.themes, [{ name: "ocean", displayName: "Theme ocean" }]);
+  });
+
+  test("under /?plain a frame, the lists and the sign-in page get no plugin's look; what is chosen stays", async () => {
+    const plain = { ...staff, cookie: `${staff.cookie}; os_plain=1` };
+    const view = String((await A.get("/plugins/deals/views/look", plain)).body);
+    assert.match(view, new RegExp(`--os-accent: ${DEFAULT_THEME.colors.light.accent};`));
+    assert.doesNotMatch(view, /#0b5cad/);
+    assert.match(String((await A.get("/kit/sample", staff)).body), /#0b5cad/);
+    assert.doesNotMatch(String((await A.get("/kit/sample", plain)).body), /#0b5cad/);
+    assert.equal((await A.get("/appearance", plain)).body.theme.plugin, "ocean", "Settings, Appearance still shows the choice");
+    assert.match(await css(), /#0b5cad/, "the shared stylesheet is never the plain one, since it is cached");
   });
 
   test("only an Owner chooses; back to the app's own and again", async () => {

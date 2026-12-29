@@ -3,9 +3,8 @@
 // A theme is design values only: colours for light and dark, font
 // families, a type scale, a spacing scale, a corner radius, shadow levels
 // and a logo. Every value has a type the checks below hold it to (a colour
-// is an opaque hex colour, a length a px or rem length within bounds), so a
-// theme can change how the app looks but cannot hide or move anything. The
-// app applies the active theme as `--os-*` CSS custom properties, in its own
+// is an opaque hex colour, a length px or rem), since it goes into the
+// app's CSS. The app applies the active theme as `--os-*` CSS custom properties, in its own
 // pages and in every plugin View frame. One table drives the validator, the
 // kernel's stylesheet, the frames and the app's defaults.
 //
@@ -18,8 +17,7 @@ export const TYPE_STEPS = ["xs", "sm", "base", "lg", "xl", "xxl"] as const;
 export const SPACE_STEPS = ["xs", "sm", "md", "lg", "xl"] as const;
 export const SHADOW_LEVELS = ["sm", "md", "lg"] as const;
 
-// Issue #277, optional in each mode: the waiting colour (checked for AA like
-// the text colours), the content panel's colour and the stronger border of
+// Issue #277, optional in each mode: the waiting colour, the content panel's colour and the stronger border of
 // inputs and buttons.
 export const OPTIONAL_COLORS = ["warning", "canvas", "borderStrong"] as const;
 export type OptionalColor = (typeof OPTIONAL_COLORS)[number];
@@ -187,14 +185,6 @@ export function trackingEm(v: unknown): number | null {
   return n;
 }
 
-// How far a primary button's fill moves toward --primary-mix on hover
-// (shell.css `button.primary:hover`, color-mix 86%): for an ink button,
-// toward the background.
-export const INK_HOVER = 0.14;
-export function inkHover(text: string, background: string): string {
-  return mix(text, background, 1 - INK_HOVER);
-}
-
 // Mixes two colours, `w` of the first: for the tints the app derives.
 export function mix(a: string, b: string, w: number): string {
   const [x, y] = [rgb(a), rgb(b)];
@@ -225,7 +215,7 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   vars["--os-on-accent"] = contrast(p.accent, "#ffffff") >= contrast(p.accent, "#000000") ? "#ffffff" : "#000000";
   // Each tint is the colour mixed into the surface, then made fainter until
   // the text set on it (the body text and the colour itself) reaches AA. At
-  // no mix it is the surface, where the theme's check already holds.
+  // no mix it is the surface.
   vars["--os-accent-soft"] = softTint(p.accent, p.surface, mode === "light" ? 0.14 : 0.22, [p.text, p.accent]);
   vars["--os-fill"] = softTint(p.border, p.background, 0.5, [p.text, p.muted]);
   vars["--os-danger-soft"] = softTint(p.danger, p.surface, 0.12, [p.text, p.danger]);
