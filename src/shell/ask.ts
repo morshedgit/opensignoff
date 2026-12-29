@@ -2,7 +2,7 @@
 // and what is new or risky. Written by the app from what the kernel gives,
 // never by a plugin; a plugin's own words in it (an item's name) are marked.
 // Everything else about the request is under Details (approvals.ts).
-import { SCOPES, triggerText } from "../../contract/v0/validate.ts";
+import { knownTrigger, SCOPES, triggerText } from "../../contract/v0/validate.ts";
 import { bundleChanges, consentLines, hiddenLines } from "./approvals.ts";
 import type { ShellApproval, ShellApprovalSummary } from "./client.ts";
 import { h, type Child } from "./vdom.ts";
@@ -14,6 +14,8 @@ export type Ask = {
   // What the list of risks is called, when it needs a name.
   readonly heading?: string;
   readonly risks: readonly Risk[];
+  // What the AI's review left open, in the AI's words.
+  readonly concerns?: readonly Child[];
 };
 
 const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
@@ -24,6 +26,21 @@ const theirs = (v: unknown): Child => h("span", { class: "plugin-text inline", t
 const names = (list: readonly string[]) => list.map(one).join(", ");
 const title = new Map(SCOPES.map((s) => [s.name, s.title]));
 const when = (on: unknown) => one(triggerText(on as never));
+// An event a plugin is told about, in plain words.
+const eventText = (type: string): string => {
+  if (type === "crm.contact.deleted") return "a contact is deleted";
+  const all = { event: type, filter: "*" };
+  if (type.startsWith("crm.") || type.startsWith("email.") || type.startsWith("form.")) return knownTrigger(all) ? when(all).replace(" is reported opened (unreliable)", " is opened") : one(type);
+  return `${one(type.split(".")[0])} reports "${one(type.split(".").slice(1).join("."))}"`;
+};
+// Every website, none left out: many addresses of one are one entry.
+function sites(hosts: readonly string[]): string {
+  const root = (host: string) => host.split(".").slice(-2).join(".");
+  const size = new Map<string, number>();
+  for (const x of hosts) if (!x.startsWith("*")) size.set(root(x), (size.get(root(x)) ?? 0) + 1);
+  const many = (x: string) => !x.startsWith("*") && size.get(root(x))! > 3;
+  return names([...new Set(hosts.map((x) => (many(x) ? `${size.get(root(x))} addresses of ${root(x)}` : x)))]);
+}
 const from = (s: unknown) => (isObj(s) ? `From ${s.name ? `${one(s.name)} <${one(s.address)}>` : one(s.address)}. ` : "No sender address is set. ");
 
 // The question: what heads the approval in the list, on its card and on Home,
@@ -177,16 +194,17 @@ function askPlugin(p: PluginPayload): Ask {
   const ends = upgrade ? p.listEnds : undefined;
   if (Array.isArray(ends) && ends.length) bad(`${count(ends.length, "approved automation")} that show its lists stop.`);
   if (upgrade && isObj(p.sendApprovals) && num(p.sendApprovals.end)) bad(`${count(p.sendApprovals.end, "approved send")} ${num(p.sendApprovals.end) === 1 ? "ends" : "end"}.`);
-  if (upgrade && isObj(p.rollback)) add("It goes back to earlier code. Its data stays as it is now.");
+  if (upgrade && isObj(p.rollback) && Array.isArray(p.rollback.newerMigrations) && p.rollback.newerMigrations.length) bad("It goes back to earlier code, but its data was changed for the newer version, so it may fail. Check it after approving.");
+  else if (upgrade && isObj(p.rollback)) add("It goes back to earlier code. Its data stays as it is now.");
   for (const u of Array.isArray(p.worksWith) ? p.worksWith : []) if (isObj(u) && u.required === true && u.installed === false) bad(`It needs ${one(u.plugin)}, which is not installed${u.waiting ? " yet: its own approval waits" : ""}.`);
   // What it may do that it could not before: every new permission, website,
   // key, event and detail, by the names the Details explain.
-  for (const s of consentLines(c.addedScopes)) add(one(title.get(s) ?? s));
-  if (c.addedHosts.length) add(`Reach ${names(c.addedHosts)}`);
+  for (const s of consentLines(c.addedScopes)) if (s !== "events.subscribe" || !c.addedSubscriptions.length) add(one(title.get(s) ?? s));
+  if (c.addedHosts.length) add(`Reach ${sites(c.addedHosts)}`);
   if (c.addedWebsite) add("Read one website that you name");
   if (c.addedCredentials.length) add(`Use a key you connect: ${names(c.addedCredentials)}`);
   if (c.changedCredentials.length) bad(`Send a key you connected somewhere new, or in a new way: ${names(c.changedCredentials)}`);
-  if (c.addedSubscriptions.length) add(`Be told about: ${names(c.addedSubscriptions)}`);
+  if (c.addedSubscriptions.length) add(`Be told when: ${c.addedSubscriptions.map(eventText).join(", ")}`);
   if (c.changedFields.length) add(`Keep on each contact: ${names(c.changedFields)}`);
   if (c.changedFileFields.length) add(`Keep on each file: ${names(c.changedFileFields)}`);
   if (c.widenedRoles.length) bad(`Let more of your team run: ${names(c.widenedRoles)}`);
@@ -203,7 +221,7 @@ function askPlugin(p: PluginPayload): Ask {
   // Values it says no visitor typed may stand in an email's subject.
   const makes = (x: typeof m) => (x?.events?.emits ?? []).flatMap((e) => (typeof e === "object" && e !== null ? ((e as { ownValues?: string[] }).ownValues ?? []).map((n) => `${(e as { type: string }).type}: ${n}`) : []));
   const values = makes(m).filter((x) => !makes(before).includes(x));
-  if (values.length) (upgrade ? bad : add)(`Say these values are its own, so they may stand in an email's subject: ${names(values)}`);
+  if (values.length) (upgrade ? bad : add)(`Say these values are its own, so they may stand in an email's subject: ${names([...new Set(values.map((x) => x.split(": ")[1]))])}`);
   if (m?.theme && was(m.theme) !== was(before?.theme)) {
     add("Change the app's colours and fonts for everyone");
     const google = m.theme.fonts?.google ?? [];
@@ -212,15 +230,16 @@ function askPlugin(p: PluginPayload): Ask {
   const css = (b: Record<string, unknown> | null) => was([b?.["kit.css"], b?.["parts.json"]]);
   if (m?.kit && (m.kit !== before?.kit || css(upgrade ? p.installed : null) !== css(p.next))) add(m.kit === "app" ? "Change how the app's cards, buttons and other parts look" : "Change how what plugins draw looks");
   if (m?.layout && was(m.layout) !== was(before?.layout)) add(m.layout.screens ? "Rearrange the app's screens and menu" : "Rearrange the menu and Home");
+  if (upgrade && ((before?.theme && !m?.theme) || (before?.kit && !m?.kit) || (before?.layout && !m?.layout))) add("It no longer changes the look: what it set goes back to the app's own");
   if (upgrade && c.needsConsent && !risks.length) add("Something in it needs your yes. Details say what.");
   const r = isObj(p.review) ? p.review : null;
   const concerns = r && Array.isArray(r.concerns) ? r.concerns : [];
-  for (const x of concerns) add(["The AI's review says: ", h("span", { class: "plugin-text inline", title: "Written by the AI that asked" }, one(x.concern))]);
   const review = r ? `The AI's review: ${concerns.length ? `${count(concerns.length, "concern")} left. ` : "no concerns left. "}` : isObj(p.catalog) ? "It comes with this app's catalog. " : "No review came with it. ";
   const said = before?.version && upgrade ? `You have ${one(before.version)}. ` : "";
   return {
     line: [said, review, r && r.sawPictures === false ? "The reviewer did not see its screens. " : "", upgrade && !risks.length ? "Its code changed. It asks for no new permissions." : ""],
     ...(risks.length ? { heading: upgrade ? "New in this version" : "What it may do" } : {}),
     risks,
+    ...(concerns.length ? { concerns: concerns.map((x) => h("span", { class: "plugin-text inline", title: "Written by the AI that asked" }, one(x.concern))) } : {}),
   };
 }

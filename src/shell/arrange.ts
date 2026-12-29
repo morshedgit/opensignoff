@@ -65,14 +65,14 @@ function arranged(node: VElement, a: Arrangement, look: Look): VElement {
     const fold = "fold" in b;
     const inside = b.blocks.map((x, i) => block(x, folded || fold, `${key}/${i}`)).filter((x) => x !== null);
     const out = folded || !fold ? [] : freed.splice(0).map((n) => piece(n));
-    const theirs = (words: string) => h("span", { class: "theirs", title: "A heading from the layout plugin" }, reveal(words, { newlines: false }));
+    const theirs = (words: string) => h("span", { class: "theirs", title: "A heading from the layout plugin" }, h("span", { class: "sr-only" }, "From the layout plugin: "), reveal(words, { newlines: false }));
     const drawn =
       !inside.length
         ? null
         : fold
           ? // Open while something in it waits for the person, or as they left it.
-            hOn("details", { class: "fold", id: `fold-${id}-${key.replace(/\W+/g, "-")}`, open: waits(inside) || look.folds?.get(`${id}${key}`) === true }, { toggle: (o) => void look.folds?.set(`${id}${key}`, o) }, h("summary", {}, theirs(b.fold)), inside)
-          : h("div", { class: "card" }, "card" in b && b.card ? h("h2", {}, theirs(b.card)) : null, inside);
+            hOn("details", { class: "fold", id: `fold-${id}-${key.replace(/\W+/g, "-")}`, open: waits(inside) || look.folds?.get(`${id}${key}`) === true }, { toggle: (o) => void look.folds?.set(`${id}${key}`, o) }, h("summary", {}, SCREENS[id].plain ? "More" : theirs(b.fold)), inside)
+          : h("div", { class: "card" }, "card" in b && b.card && !SCREENS[id].plain ? h("h2", {}, theirs(b.card)) : null, inside);
     return out.length ? h("div", { class: "column" }, drawn, out) : drawn;
   };
   // What a person decides about stands first, in the table's order, whatever

@@ -412,8 +412,8 @@ export class ApprovalInbox {
           // Who asked bears on the answer: a person, or the plugin.
           ask: h("p", { class: "ask-line", id: `ask-${id}` }, ask.line, direct ? [" Asked by ", requesterText(requester), "."] : folded || isCore(a) ? null : ` Asked by the plugin ${one(a.plugin.name)}.`),
           risks: [
-            ask.risks.length
-              ? h("div", { class: "ask-risks", id: `risks-${id}` }, ask.heading ? h("h3", {}, ask.heading) : null, h("ul", {}, ask.risks.map((r) => h("li", { class: r.bad ? "risk bad" : "risk" }, r.text))))
+            ask.risks.length || ask.concerns?.length
+              ? h("div", { class: "ask-risks", id: `risks-${id}` }, ask.heading ? h("h3", {}, ask.heading) : null, ask.risks.length ? h("ul", {}, ask.risks.map((r) => h("li", { class: r.bad ? "risk bad" : "risk" }, r.text))) : null, ask.concerns?.length ? [h("h3", {}, "Left open by the AI's review"), h("ul", {}, ask.concerns.map((c) => h("li", { class: "risk" }, c)))] : null)
               : null,
             a.state === "pending" && !readOnly ? this.#catalogOffers(a) : null,
           ],

@@ -192,6 +192,14 @@ test("negative: no rule leaves its layer, aims at one of the app's own places or
     ".kit-status{padding:0 48px}",
     ".kit-status,.kit-title{font-size:40px}",
     ".kit-button{padding:0 48px}",
+    ".kit-box span{padding:0 48px}",
+    ".kit-box span{font-size:20px}",
+    ".kit-box .danger{padding:4px}",
+    // One in another would multiply down to nothing.
+    ".kit-box li{font-size:0.6875em}",
+    ".kit-box{font-size:1em}",
+    // An element says nothing by its colour.
+    ".kit-note p{background:var(--os-success-soft)}",
   ]) {
     const out = appLook(css);
     assert.doesNotMatch(out, /button\.primary|button\{|font-family|card-link|plugin-tag|badge|padding|font-size|background|width|:has|:not|none/, `${css} -> ${out}`);
@@ -236,7 +244,7 @@ test("a fold a layout made stays as the person left it, and opens while somethin
 // answer. Details are not part of it.
 const said = (payload: unknown, more = {}) => {
   const a = askOf({ approvalId: "a", state: "pending", plugin: { name: "crafty", displayName: "x", version: "1.0.0" }, scope: null, createdAt: "", payload, ...more } as unknown as ShellApproval);
-  return textContent(h("div", {}, a.line, a.risks.map((r) => h("p", { class: r.bad ? "bad" : null }, r.text))));
+  return textContent(h("div", {}, a.line, a.risks.map((r) => h("p", { class: r.bad ? "bad" : null }, r.text)), (a.concerns ?? []).map((c) => h("p", {}, "Left open: ", c))));
 };
 const files = (over: Record<string, unknown> = {}, extra: Record<string, string> = {}) => ({
   "manifest.json": JSON.stringify({ contractVersion: "0.7", name: "crafty", displayName: "Crafty", version: "1.0.0", description: "Does things.", author: { name: "a" }, scopes: [], actions: [], ...over }),
@@ -256,9 +264,9 @@ test("an update says what changed: never nothing, when something a person would 
   assert.match(update(files(theme("#111111")), files(theme("#222222"))), /colours and fonts/);
   assert.match(update(files({ kit: "app" }, { "kit.css": ".kit-a{color:red}" }), files({ kit: "app" }, { "kit.css": ".kit-a{color:blue}" })), /cards, buttons and other parts look/);
   const own = { events: { emits: [{ type: "crafty.made", ownValues: ["total"] }] } };
-  assert.match(update(files({ events: { emits: [{ type: "crafty.made" }] } }), files(own)), /email's subject: crafty\.made: total/);
+  assert.match(update(files({ events: { emits: [{ type: "crafty.made" }] } }), files(own)), /email's subject: total/);
   for (const s of [update(files(), files(screenDecl)), update(files(theme("#111111")), files(theme("#222222")))]) assert.doesNotMatch(s, /no new permissions/);
-  assert.match(update(files(), files(), { review: { reviewer: "r", summary: "s", sawPictures: false, concerns: [{ principle: 1, concern: "It hides a price.", reason: "Later." }] } }), /1 concern left.*did not see its screens.*The AI's review says: It hides a price\./);
+  assert.match(update(files(), files(), { review: { reviewer: "r", summary: "s", sawPictures: false, concerns: [{ principle: 1, concern: "It hides a price.", reason: "Later." }] } }), /1 concern left.*did not see its screens.*Left open: It hides a price\./);
 });
 
 test("an install says what happens to data kept from last time", () => {
@@ -280,4 +288,22 @@ test("sends, pages, team emails and removals say what bears on the answer", () =
   assert.match(said({ kind: "page_publish", path: "/x", title: "X", replaces: null, form: { consentText: null, tags: [], keep: [] } }), /records no consent/);
   assert.match(said({ kind: "internal_item", item: {}, on: null, sender: null, perDay: 100 }), /At most 100 times a day, to everyone listed/);
   assert.match(said({ kind: "plugin_uninstall", fromVersion: "1", deleteData: true, keepDays: 30, usedBy: [{ plugin: "p", displayName: "Flows" }], pendingTickets: 4, runningWorkflows: 7, credentials: ["key"], livePages: ["/a"], activeSendApprovals: 1 }), /deleted at once.*Flows uses it.*1 live page.*4 approvals.*7 follow-ups.*key.*1 approved send ends/);
+});
+
+test("a request says events, websites and a way back in plain words, and leaves none out", () => {
+  const events = said({ kind: "plugin_install", next: files({ scopes: ["events.subscribe", "crm.contacts.read"], events: { subscribes: ["crm.contact.deleted", "email.opened", "crafty-two.made"] } }) });
+  assert.match(events, /Be told when: a contact is deleted, an email is opened, crafty-two reports "made"/);
+  assert.doesNotMatch(events, /React to events|crm\.contact/);
+  const hosts = ["a.example.com", "b.example.com", "c.example.com", "d.example.com", "other.example.org"];
+  assert.match(said({ kind: "plugin_install", next: files({ scopes: ["http.read"], http: { allowedHosts: hosts } }) }), /Reach 4 addresses of example\.com, other\.example\.org/);
+  const back = (newerMigrations: string[]) => update(files(), files(), { rollback: { restoredVersion: "1.0.0", fromVersion: "1.1.0", newerMigrations } });
+  assert.match(back(["0002.sql"]), /changed for the newer version, so it may fail/);
+  assert.match(back([]), /Its data stays as it is now/);
+  assert.match(update(files({ theme: { colors: { light: { accent: "#111111" } } } }), files()), /goes back to the app's own/);
+});
+
+test("a screen of the app's own words shows no heading of a layout, even one an older release allowed", () => {
+  const page = screen("approval", {}, { ask: h("p", {}, "ASK"), risks: null, content: h("p", {}, "CONTENT"), decision: h("p", {}, "DECISION"), details: h("p", {}, "DETAILS") });
+  const out = textContent(arrange(page, { screens: { approval: { blocks: [{ card: "Fine", blocks: ["content", "decision"] }, { fold: "Safe", blocks: ["details"] }] } } as unknown as ScreensDecl }));
+  assert.doesNotMatch(out, /Fine|Safe/);
 });

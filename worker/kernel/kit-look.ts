@@ -32,8 +32,13 @@ const MIX = `color-mix\\(in srgb, ?${BACK} \\d{1,3}%, ?${BACK}\\)`;
 const STYLE = "(?:none|solid|dashed|dotted)";
 const re = (s: string) => new RegExp(`^(?:${s})$`, "i");
 
+// A selector that ends in an element, not in one of the kit's own parts: it
+// takes no colour that means something.
+const PLAIN_TEXT = re(T("text|muted|accent"));
+const PLAIN_BACK = re(`transparent|${T("bg|surface|canvas|fill|accent-soft")}`);
 const COLOR = re(TEXT);
 const BACKGROUND = re(`${BACK}|${MIX}`);
+const MIXED = re(MIX);
 const LINE = re(ANY);
 
 // A length in px (rem and em counted at 16 px) within limits, or a token,
@@ -75,22 +80,24 @@ const each = (v: string, max: number, ok: (p: string) => boolean) => {
 };
 // How much room a part may take: its largest text and padding, and the tokens
 // that stay within them.
-type Limits = { font: number; fonts: string; pad: number; pads: string };
+type Limits = { font: number; fonts: string; pad: number; pads: string; element?: true };
 const SMALL_FONTS = "size-xs|size-sm|size-base|size-lg";
 const TEXT_PART: Limits = { font: 20, fonts: SMALL_FONTS, pad: 48, pads: "space-xs|space-sm|space-md|space-lg|space-xl|cell-pad" };
 const TITLE: Limits = { ...TEXT_PART, font: 40, fonts: `${SMALL_FONTS}|size-xl|size-xxl` };
 const CONTROL: Limits = { ...TEXT_PART, pad: 28, pads: "space-xs|space-sm|space-md|space-lg|cell-pad" };
 const TAG: Limits = { font: 16, fonts: "size-xs|size-sm|size-base", pad: 16, pads: "space-xs|space-sm|cell-pad" };
+const ELEMENT: Limits = { font: 16, fonts: "size-xs|size-sm|size-base", pad: 16, pads: "space-xs|space-sm|space-md|cell-pad", element: true };
 const LIMITS: Record<string, Limits> = { "kit-title": TITLE, "kit-number": TITLE, "kit-numbers": TITLE, "kit-glance-title": TITLE, "kit-status": TAG, "kit-button": CONTROL, "kit-input": CONTROL, "kit-tab": CONTROL };
 const space = (v: string, l: Limits = TEXT_PART) => length(v, 0, l.pad, l.pads);
 const line = (v: string) => length(v, 0, 6, "none") || re(STYLE).test(v) || LINE.test(v);
 const num = (v: string, min: number, max: number) => /^-?\d*\.?\d+$/.test(v) && Number(v) >= min && Number(v) <= max;
 
 const LOOK: Record<string, (v: string, l: Limits) => boolean> = {
-  color: (v) => COLOR.test(v),
-  "background-color": (v) => BACKGROUND.test(v),
+  color: (v, l) => (l.element ? PLAIN_TEXT : COLOR).test(v),
+  "background-color": (v, l) => (l.element ? PLAIN_BACK.test(v) || (MIXED.test(v) && !/success|danger|warning/.test(v)) : BACKGROUND.test(v)),
   "font-family": (v) => re(T("font|font-heading|font-mono")).test(v),
-  "font-size": (v, l) => length(v, 11, l.font, l.fonts),
+  // Not in em: one inside another would multiply, down to nothing.
+  "font-size": (v, l) => !/\dem$/.test(v) && length(v, 11, l.font, l.fonts),
   "font-weight": (v) => v === "normal" || v === "bold" || num(v, 300, 900),
   "font-style": (v) => v === "normal" || v === "italic",
   "font-variant-numeric": (v) => v === "normal" || v === "tabular-nums",
@@ -131,15 +138,26 @@ const squeeze = (s: string) => s.replace(/\s+/g, " ").replace(/\(\s+/g, "(").rep
 // A selector: the kit's classes, how a part stands, elements, and the states
 // of a control. No other class, id, attribute or function.
 const STANDS = "primary|danger|small|big|good|wait|bad|active";
-const CLASS = `\\.(?:kit-[a-z][a-z0-9-]{0,39}|${STANDS})`;
+const PART = `\\.kit-[a-z][a-z0-9-]{0,39}(?:\\.(?:kit-[a-z][a-z0-9-]{0,39}|${STANDS}))*`;
 const STATE = "(?::(?:hover|active|focus-visible|first-child|last-child))";
-const COMPOUND = `(?:[a-z][a-z0-9]{0,9}(?:${CLASS})*|(?:${CLASS})+)${STATE}*`;
-const SELECTOR = new RegExp(`^${CLASS}(?:${CLASS})*${STATE}*(?: ?[>+~ ] ?${COMPOUND})*$`);
+const COMPOUND = `(?:[a-z][a-z0-9]{0,9}(?:${PART})?|${PART})${STATE}*`;
+const SELECTOR = new RegExp(`^${PART}${STATE}*(?: ?[>+~ ] ?${COMPOUND})*$`);
 const MEDIA = /^@media [a-z0-9 ():,.<>=-]{1,120}$/i;
-// The part a selector is about: the last kit class in it.
+// The part a selector is about: its last piece. An element there may be
+// anything the app put in, so it gets the tightest limits.
 const limitsOf = (sel: string): Limits => {
-  const last = sel.match(/\.kit-[a-z][a-z0-9-]*/g)?.at(-1)?.slice(1) ?? "";
-  return LIMITS[last] ?? TEXT_PART;
+  const last = sel.split(/[\s>+~]+/).at(-1) ?? "";
+  const found = last.match(/\.kit-[a-z][a-z0-9-]*/g);
+  if (!found) {
+    // A heading, and a figure among figures, may be larger.
+    if (/^\.kit-numbers (?:dd|b)$/.test(sel)) return { ...ELEMENT, font: TITLE.font, fonts: TITLE.fonts };
+    return /^h[1-4]$/.test(last) ? { ...ELEMENT, font: TEXT_PART.font, fonts: SMALL_FONTS } : ELEMENT;
+  }
+  return tightest(found.map((c) => LIMITS[c.slice(1)] ?? TEXT_PART));
+};
+const tightest = (list: Limits[]): Limits => {
+  const l = list.reduce((a, b) => (b.pad < a.pad || (b.pad === a.pad && b.font < a.font) ? b : a));
+  return list.some((x) => x.element) ? { ...l, element: true } : l;
 };
 
 function rules(css: string): string {
@@ -173,7 +191,7 @@ function rule(prelude: string, body: string): Rule | null {
   if (!dot && !list.every((s) => SELECTOR.test(s))) return null;
   const allow = dot ? MARK : LOOK;
   // A rule for several parts keeps to the tightest of them.
-  const limits = list.map(limitsOf).reduce((a, b) => (b.pad < a.pad || (b.pad === a.pad && b.font < a.font) ? b : a));
+  const limits = tightest(list.map(limitsOf));
   const kept: [string, string][] = [];
   for (const d of body.split(";")) {
     const at = d.indexOf(":");

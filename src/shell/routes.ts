@@ -557,6 +557,7 @@ export class Shell {
   // How the active layout arranges the app's screens (arrange.ts), and the
   // folds it made that the person opened or closed.
   readonly #layoutFolds = new Map<string, boolean>();
+  #foldsOf = "";
   #look(): Look | null {
     const a = this.#nav?.data.appearance;
     return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, css: a.components?.css, folds: this.#layoutFolds } : null;
@@ -584,6 +585,10 @@ export class Shell {
   }
 
   async #render(route: Route): Promise<VNode> {
+    // Another page, another person: a fold opened on one is closed on the next.
+    const place = JSON.stringify(route);
+    if (place !== this.#foldsOf) this.#layoutFolds.clear();
+    this.#foldsOf = place;
     this.#route = route.kind;
     this.#account.leave(route.kind);
     this.#signin.leave(route.kind);
