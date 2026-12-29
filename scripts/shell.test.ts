@@ -2980,7 +2980,7 @@ describe("uninstall and kept data (issue #166)", () => {
     const byId = (v: VNode, id: string) => findAll(v, (e) => e.attrs.id === id)[0];
     let view = await shell.render(parseHash("#/plugins/reader"));
     assert.equal(textContent(byId(view, "plugin-state")), "Needs your website");
-    assert.match(textContent(byId(view, "plugin-website")), /Your blog's feed.*lets this plugin read this website, and no other/);
+    assert.match(textContent(byId(view, "plugin-website")), /The website it reads.*Written by the plugin: which websiteYour blog's feed.*lets this plugin read this website\./);
     assert.equal(byId(view, "plugin-keys"), undefined);
     await byId(view, "form-website").on.submit!({ address: "https://example.com/feed.xml" });
     assert.deepEqual(calls, [["reader", "_website", { address: "https://example.com/feed.xml" }]]);

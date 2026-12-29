@@ -5,7 +5,7 @@
 // After a command succeeds, the view calls `onChange` so the app renders the
 // page again with fresh data.
 import type { CredentialInfo, InboundInfo, KernelClient, PluginUi, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
-import { consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
+import { byPlugin, consentLines, failureView, headlineNode, relationsLine, scopeItem } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import { errorBox, errorMessage, errorMessages, FOLD_HOSTS_OVER, hostList, stateLabel, statNote, timeNode, firstSentence } from "./common.ts";
 import { formatValue, plain, toText } from "./format.ts";
@@ -336,7 +336,8 @@ export class PluginView {
     return h(
       "section",
       { id: "plugin-website", class: "card step" },
-      h("h2", {}, reveal(c.description, { newlines: false })),
+      h("h2", {}, "The website it reads"),
+      byPlugin("which website", reveal(c.description, { newlines: false })),
       st ? (st.kind === "ok" ? h("div", { class: "notice ok", role: "status", id: "website-status" }, st.messages.join(" ")) : errorBox("That did not work.", st.messages)) : null,
       hOn(
         "form",
@@ -347,7 +348,7 @@ export class PluginView {
           { class: "field" },
           h("label", { for: "f-website" }, "Address"),
           h("input", { id: "f-website", name: "address", type: "text", required: true, autocomplete: "off", value: String(st?.values?.address ?? c.address ?? ""), placeholder: c.example ? reveal(c.example, { newlines: false }) : "https://example.com" }),
-          h("small", { class: "muted" }, "Saving lets this plugin read this website, and no other."),
+          h("small", { class: "muted" }, "Saving lets this plugin read this website. Its requests can include details, so name only one you trust."),
         ),
         h("button", { type: "submit", id: "website-save" }, "Save"),
       ),

@@ -2085,6 +2085,7 @@ export type BundleChanges = {
   addedScopes: string[];
   removedScopes: string[];
   addedHosts: string[];
+  addedWebsite: boolean;
   addedCredentials: string[];
   changedCredentials: string[];
   addedSubscriptions: string[];
@@ -2120,6 +2121,7 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
     addedScopes,
     removedScopes: [],
     addedHosts: manifest?.http?.allowedHosts ?? [],
+    addedWebsite: manifest?.http?.website !== undefined,
     addedCredentials: (manifest?.http?.credentials ?? []).map((c) => c.name),
     changedCredentials: [],
     addedSubscriptions: manifest?.events?.subscribes ?? [],
@@ -2134,15 +2136,15 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
 }
 
 function pick(r: UpgradeReport) {
-  const { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
-  return { addedScopes, removedScopes, addedHosts, addedCredentials, changedCredentials, addedSubscriptions, widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], changedFileFields: r.changedFileFields ?? [], removedFileFields: r.removedFileFields ?? [], needsConsent };
+  const { addedScopes, removedScopes, addedHosts, addedWebsite, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
+  return { addedScopes, removedScopes, addedHosts, addedWebsite, addedCredentials, changedCredentials, addedSubscriptions, widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], changedFileFields: r.changedFileFields ?? [], removedFileFields: r.removedFileFields ?? [], needsConsent };
 }
 
 // New permissions, websites, keys (new or sent somewhere new) and event
 // subscriptions: everything the owner consents to again.
 function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
   const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.widenedRoles.length + c.changedFields.length + c.changedFileFields.length;
+  return consentLines(c.addedScopes).length + c.addedHosts.length + (c.addedWebsite ? 1 : 0) + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.widenedRoles.length + c.changedFields.length + c.changedFileFields.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -2236,7 +2238,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
           ? h("p", { class: "muted" }, "No new permission scopes, but contact or file details changed. They need your consent: see below.")
           : c.widenedRoles.length
             ? h("p", { class: "muted" }, "No new permission scopes, but more roles may run some actions. They need your consent: see Who may run its actions below.")
-            : c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length
+            : c.addedWebsite || c.addedHosts.length + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length
               ? h("p", { class: "muted" }, "No new permission scopes, but websites, keys or events changed. They need your consent: see below.")
               : h("p", { class: "muted" }, "No new permissions."),
       c.removedScopes.length ? [h("h4", {}, "Permissions it gives up"), h("ul", {}, c.removedScopes.map((s) => h("li", {}, h("code", {}, s), " ", SCOPE_BY_NAME.get(s)?.title ?? "")))] : null,
@@ -2271,7 +2273,7 @@ export function bundleView(installed: BundleFiles | null, next: BundleFiles, rol
         m?.http?.website
           ? [
               h("h3", {}, "One website of your own"),
-              h("p", {}, "After you approve, an Owner types its address on the plugin's page. It can then read that website, and its requests can include details, so name only one you trust. ", byPlugin("which website", reveal(String(m.http.website.label), { newlines: false })), installed && !c.before?.http?.website ? h("span", { class: "badge state-pending" }, " new") : null),
+              h("p", {}, "After you approve, an Owner types its address on the plugin's page. It can then read that website, and its requests can include details, so name only one you trust. ", byPlugin("which website", reveal(String(m.http.website.label), { newlines: false })), installed && c.addedWebsite ? h("span", { class: "badge state-pending" }, " new") : null),
             ]
           : null,
         creds.length

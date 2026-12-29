@@ -97,8 +97,8 @@ import {
   updateProvider,
 } from "./signin.ts";
 import { parseSigV4Credential } from "./sigv4.ts";
-import { checkSecret, deleteSecret, isRecordValue, listSecrets, readSecret, storeValue, VaultInputError } from "./vault.ts";
-import { WEBSITE, websiteAddress } from "./gateway.ts";
+import { checkSecret, deleteSecret, isRecordValue, listSecrets, storeValue, VaultInputError } from "./vault.ts";
+import { ownWebsite, WEBSITE, websiteAddress } from "./gateway.ts";
 import { createKey, INBOUND_PATH, InboundInputError, listKeys, publicSetting, revokeKey, setPublic } from "./inbound.ts";
 import { createMcpToken, listMcpGrants, listMcpTokens, revokeMcpToken, setMcpTokenMayApprove, setMcpTokenMayBuild } from "./mcp-tokens.ts";
 import { ConsentError, consentFacts, decideConsent, endOAuthGrant } from "./mcp-oauth.ts";
@@ -955,8 +955,6 @@ const CREDENTIAL_KINDS: Record<string, CredentialKind> = {
     },
   },
   oauth2: { fields: ["clientId", "clientSecret", "refreshToken"], value: (body) => oauth2Value(body) },
-  // Issue #353: an access key the gateway signs with (AWS Signature Version
-  // 4). region defaults to auto (Cloudflare R2), service to s3.
   // The one website of the business's own a plugin may read (manifest
   // http.website). An address, not a secret: it is shown again.
   website: {
@@ -969,6 +967,8 @@ const CREDENTIAL_KINDS: Record<string, CredentialKind> = {
       }
     },
   },
+  // Issue #353: an access key the gateway signs with (AWS Signature Version
+  // 4). region defaults to auto (Cloudflare R2), service to s3.
   "s3-sigv4": {
     fields: ["accessKeyId", "secretAccessKey", "region", "service"],
     value: (body) => {
@@ -987,7 +987,9 @@ route("GET", "/plugins/:name/credentials", OWNER, async (c) => {
   const declared = await declaredCredentials(c, name);
   if (!declared) return apiError(404, "plugin.unknown", "This plugin is not installed.");
   const connected = new Map((await listSecrets(c.env, name)).map((s) => [s.name, s]));
-  const address = connected.has(WEBSITE) ? await readSecret(c.env, name, WEBSITE) : null;
+  const site = declared.find((d) => d.name === WEBSITE);
+  const address = site ? await ownWebsite(c.env, name, { allowedHosts: [], website: { label: site.description } }) : null;
+  if (address === null) connected.delete(WEBSITE);
   return c.json({
     credentials: declared.map((d) => ({
       name: d.name,

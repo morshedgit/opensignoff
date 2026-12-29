@@ -372,6 +372,16 @@ describe("the app's stylesheet", () => {
     assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 6px\)/);
   });
 
+  test("an update that adds a website an Owner names says so as a new permission", () => {
+    const files = (version: string, http: unknown) => ({ "manifest.json": JSON.stringify({ contractVersion: "0.7", name: "reader", displayName: "Reader", version, description: "Reads.", author: { name: "morshedgit" }, scopes: ["http.read"], actions: [], http }), "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [] }), "worker.ts": "export default {};" });
+    const own = { allowedHosts: [], website: { label: "Your blog" } };
+    const card = textContent(bundleView(files("1.0.0", { allowedHosts: ["example.com"] }), files("1.1.0", own)));
+    assert.match(card, /websites, keys or events changed\. They need your consent/);
+    assert.match(card, /One website of your own.*Written by the plugin: which websiteYour blog.* new/);
+    assert.doesNotMatch(card, /No new permissions\./);
+    assert.match(textContent(bundleView(files("1.1.0", own), files("1.2.0", own))), /No new permissions\./);
+  });
+
   test("the sign-off card says what a design kit and pages in the menu do", () => {
     const manifest = { contractVersion: "0.7", name: "looks", displayName: "Looks", version: "1.0.0", description: "Parts.", author: { name: "morshedgit" }, scopes: [], kit: true, experiences: [{ id: "tour", title: "Tour", mount: "page", menu: { section: "Marketing" } }] };
     const files = { "manifest.json": JSON.stringify(manifest), "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [{ id: "facts", title: "Facts", menu: { section: "Contacts" }, components: [] }] }), "kit.css": ".kit-a{color:red}", "worker.ts": "export default {};", "experiences/tour.js": "" };

@@ -3,6 +3,7 @@
 // module on real D1 through the API and the gateway.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { ownWebsite, WEBSITE, websiteAddress } from "../worker/kernel/gateway.ts";
 import { putSecret, readSecret, VaultInputError } from "../worker/kernel/vault.ts";
 import { fakeD1 } from "./fake-d1.ts";
 
@@ -51,6 +52,11 @@ describe("vault", () => {
     assert.notEqual(iv1, iv2);
   });
 
+  test("a website an Owner names may have a name in any alphabet, never a number for an address", () => {
+    assert.equal(websiteAddress("https://пример.рф/feed.xml"), "https://xn--e1afmkfd.xn--p1ai/feed.xml");
+    for (const bad of ["https://127.0.0.1/feed.xml", "https://localhost/", "https://[::1]/", "http://example.com/"]) assert.throws(() => websiteAddress(bad), Error, bad);
+  });
+
   test("negative: a ciphertext moved to another plugin or name does not decrypt", async () => {
     const env = envWith(KEY);
     await putSecret(env, "plug", "api-key", SECRET, by);
@@ -71,6 +77,10 @@ describe("vault", () => {
     assert.equal(await readSecret(env, "plug", "old"), "old-secret");
     env.DB.raw.exec("UPDATE vault SET key_version = 1 WHERE name = 'old'");
     await assert.rejects(readSecret(env, "plug", "old"), /could not be decrypted/, "the label is checked");
+    // A website an Owner named (gateway.ts) is then as if not set, so it can
+    // be given again and the plugin's other websites still answer.
+    await env.DB.prepare("UPDATE vault SET name = ? WHERE name = ?").bind(WEBSITE, "old").run();
+    assert.equal(await ownWebsite(env as never, "plug", { allowedHosts: [], website: { label: "Your blog" } }), null);
   });
 
   test("negative: a different key does not decrypt", async () => {

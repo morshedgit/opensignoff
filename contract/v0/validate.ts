@@ -2266,6 +2266,8 @@ export type UpgradeReport = BundleReport & {
   addedScopes: string[];
   removedScopes: string[];
   addedHosts: string[];
+  // The update adds http.website: one website an Owner will name.
+  addedWebsite: boolean;
   // Credential names the owner has not connected yet.
   addedCredentials: string[];
   // Existing credentials that will now be sent to a host they were not
@@ -2384,6 +2386,7 @@ export function validateUpgrade(installed: Bundle, next: Bundle): UpgradeReport 
     addedScopes,
     removedScopes: [...oldScopes].filter((s) => !newScopes.includes(s)).sort(),
     addedHosts,
+    addedWebsite,
     addedCredentials,
     changedCredentials,
     addedSubscriptions,

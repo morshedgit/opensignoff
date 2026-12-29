@@ -15,7 +15,8 @@ import { effectiveScopes, type Bundle, type Manifest } from "../../contract/v0/v
 import { payloadDigest } from "../../src/shell/digest.ts";
 import { errorMessage, plugins, testMode, type KernelEnv, type Remote } from "./env.ts";
 import { pluginLog, pluginText } from "./events.ts";
-import { gatewayFetch, gatewayTimeoutMs, SEND_ANSWER_MAX_BYTES, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
+import { deleteSecret } from "./vault.ts";
+import { gatewayFetch, gatewayTimeoutMs, SEND_ANSWER_MAX_BYTES, WEBSITE, type GatewayRequest, type PreparedRequest } from "./gateway.ts";
 import { getUser, listUsers, type User } from "./identity.ts";
 import { bundleNamed, kindOfScope, lineOf, preloadUsers, shellLookups, shellPeople, withInstalled, type ApprovalLine, type ShellLookups } from "./approval-view.ts";
 export { shellLookups } from "./approval-view.ts";
@@ -954,6 +955,9 @@ const PERFORMERS: Record<string, Performer> = {
   "kernel.upgrade": async (env, a) => {
     const { bundle, fromHash, rollback } = a.request as { bundle: Bundle; fromHash: string; rollback?: { codeMigrations?: string[] } };
     const result = await plugins(env, a.plugin).install(bundle, { mode: "upgrade", consent: true, fromHash, ...(rollback?.codeMigrations ? { codeMigrations: rollback.codeMigrations } : {}) });
+    // A website it no longer declares is forgotten, so a later version that
+    // declares one again asks an Owner again.
+    if (result.ok && !(JSON.parse(bundle["manifest.json"]) as Manifest).http?.website) await deleteSecret(env, a.plugin, WEBSITE);
     // Issue #244: a kind dropped, or no longer approvable, ends its approvals.
     await endUndeclaredApprovals(env, a.plugin);
     // Issue #436: a list it provides that changed ends the flows showing it.
