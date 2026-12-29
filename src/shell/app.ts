@@ -65,6 +65,7 @@ async function render(): Promise<void> {
       app.setAttribute("aria-busy", "true");
       try {
         const hash = location.hash;
+        sayPlain();
         draw(await shell.render(parseHash(hash)), hash);
       } catch (err) {
         mount(app, errorBox("This page could not be shown.", [errorMessage(err)]), document);
@@ -114,7 +115,12 @@ const mac = /Mac|iPhone|iPad/.test((navigator as Navigator & { userAgentData?: {
 const plain = new URLSearchParams(location.search).has("plain");
 if (plain) document.getElementById("os-theme")?.remove();
 // The kernel leaves the look out of frames, cards and lists too.
-document.cookie = `os_plain=${plain ? "1" : ""}; path=/; samesite=strict${plain ? "" : "; max-age=0"}${location.protocol === "https:" ? "; secure" : ""}`;
+const sayPlain = () => {
+  document.cookie = `os_plain=${plain ? "1" : ""}; path=/; samesite=strict${plain ? "" : "; max-age=0"}${location.protocol === "https:" ? "; secure" : ""}`;
+};
+sayPlain();
+// Tabs share the cookie: each says its own again before it is used.
+window.addEventListener("focus", sayPlain);
 
 const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   mac,
@@ -175,7 +181,9 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
 frameHooks.experience = (el, key) => shell.experienceHost.attach(el, key);
 window.addEventListener("message", (e) => shell.experienceHost.onMessage({ source: e.source, origin: e.origin, data: e.data }));
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") shell.pageShown();
+  if (document.visibilityState !== "visible") return;
+  sayPlain();
+  shell.pageShown();
 });
 installMenu(document, window, areas);
 installPalette(document, window, {

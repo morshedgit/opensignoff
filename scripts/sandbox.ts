@@ -301,7 +301,8 @@ async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> 
   for await (const c of req) body.push(c as Buffer);
   const h = new Headers();
   for (const [n, v] of Object.entries(req.headers)) if (typeof v === "string" && !["host", "connection", "cookie", "origin", "content-length", "accept-encoding", "referer"].includes(n)) h.set(n, v);
-  if (me !== "nobody") h.set("cookie", `${people[me].cookie}${/(?:^|;\s*)os_plain=1/.test(String(req.headers.cookie)) ? "; os_plain=1" : ""}`);
+  const cookies = [...(me !== "nobody" ? [people[me].cookie] : []), ...(/(?:^|;\s*)os_plain=1/.test(String(req.headers.cookie)) ? ["os_plain=1"] : [])];
+  if (cookies.length) h.set("cookie", cookies.join("; "));
   if (req.method !== "GET") h.set("origin", k.url.origin);
   const r = await fetch(new URL(url.pathname + url.search, k.url), { method: req.method, headers: h, body: body.length ? new Uint8Array(Buffer.concat(body)) : undefined, redirect: "manual" });
   // Another way to sign in, so its button is in the picture. It leads nowhere.

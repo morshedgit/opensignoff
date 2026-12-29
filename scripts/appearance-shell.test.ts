@@ -118,17 +118,19 @@ describe("the Home layout", () => {
       "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [{ id: "p", title: "P", components: ["one", "two", "three"].map((id) => ({ type: "StatCard", id, label: id, source: "count", field: "n", home: true })) }] }),
       "worker.ts": "export default { actions: { async count() { return { n: 1 }; } } };",
     };
-    const cards = async (extra: Bundle[]) => {
+    const cards = async (extra: Bundle[], plain = false) => {
       const kernel = await createFakeKernel({ seed: false, role: "owner" });
       kernel.installInline(stats, { count: () => ({ n: 1 }) });
       for (const b of extra) kernel.installInline(b, {});
-      const home = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}).render(parseHash("#/"));
+      const home = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, undefined, { plain }).render(parseHash("#/"));
       return findAll(home, (e) => /^home-/.test(e.attrs.id ?? "")).map((e) => e.attrs.id);
     };
     assert.deepEqual((await cards([])).filter((id) => id.startsWith("home-card-")), ["home-card-stats-one", "home-card-stats-two", "home-card-stats-three"]);
     const laid = await cards([layoutPlugin({ home: ["stats.three", "stats.one"] })]);
     assert.deepEqual(laid.filter((id) => id.startsWith("home-card-")), ["home-card-stats-three", "home-card-stats-one"]);
     assert.ok(laid.indexOf("home-waiting") < laid.indexOf("home-card-stats-three"), laid.join());
+    // /?plain: as if no layout were active.
+    assert.deepEqual(await cards([layoutPlugin({ home: ["stats.three"] })], true), await cards([]));
   });
 });
 

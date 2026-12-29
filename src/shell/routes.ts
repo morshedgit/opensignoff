@@ -571,7 +571,7 @@ export class Shell {
   #publicScreens: ScreensDecl | null = null;
   async #publicOptions(): Promise<SigninOptions | null> {
     const options = await this.#signin.options();
-    if (options) this.#publicScreens = options.screens ?? null;
+    if (options && !this.#plain) this.#publicScreens = options.screens ?? null;
     return options;
   }
 
@@ -643,8 +643,7 @@ export class Shell {
     // The menu's kinds and Home's cards, through the client cache (issue
     // #331): read again after a change made here or a short age, so a click
     // or a form's re-render does not ask every plugin for its pages again.
-    const data = await loadNavData(this.#client);
-    this.#nav = { data: this.#plain ? { ...data, appearance: null } : data };
+    this.#nav = { data: await loadNavData(this.#client, this.#plain) };
     const appearance = this.#nav?.data.appearance;
     if (appearance) {
       const key = `${appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : ""} ${appearance.kit?.app ? `${appearance.kit.plugin}@${appearance.kit.version}` : ""}`;

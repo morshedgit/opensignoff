@@ -94,11 +94,12 @@ async function quietly<T>(p: Promise<T>, fallback: T): Promise<T> {
 // Reads the installed plugins, each one's ui.json (for its Home cards) and
 // the store's kinds. A plugin whose ui.json cannot be read or does not pass
 // the check adds no card; that never stops the page.
-export async function loadNavData(client: KernelClient): Promise<NavData> {
+export async function loadNavData(client: KernelClient, plain = false): Promise<NavData> {
   const name = quietly(client.getBusinessIdentity().then((b) => b?.name || null), null);
   const kinds = quietly(client.listKinds(), [] as readonly KindInfo[]);
   // Read like the rest: a failure (or a client without it) leaves the app's own.
-  const appearance = quietly(Promise.resolve().then(() => client.getAppearance()), null);
+  // `plain`: as if no theme, layout or kit were active (/?plain).
+  const appearance = plain ? Promise.resolve(null) : quietly(Promise.resolve().then(() => client.getAppearance()), null);
   let plugins: PluginSummary[];
   try {
     plugins = await client.listPlugins();
