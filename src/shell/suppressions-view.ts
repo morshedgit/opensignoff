@@ -33,6 +33,9 @@ const LIST_MAX = 500;
 const REASON: Record<string, string> = { hard_bounce: "Bounced", complaint: "Marked as spam" };
 const one = (v: unknown) => reveal(String(v ?? ""), { newlines: false });
 
+const who = (e: SuppressionInfo): string => (!e.contact ? "none has this address" : e.contact.name && e.contact.name.trim() !== "" ? one(e.contact.name) : "No name");
+const reporter = (e: SuppressionInfo): string => (e.source === "generic" ? "A provider's signed report" : `Plugin ${one(e.source)}`);
+
 export class SuppressionsView {
   readonly #o: SuppressionsOptions;
   #confirm: string | null = null;
@@ -90,7 +93,7 @@ export class SuppressionsView {
       this.#searchForm(),
       ...(list.length === 0
         ? [h("p", { class: "card empty", id: "suppressions-empty" }, this.#search === "" ? "No address has bounced or complained." : "That address is not on the suppression list.")]
-        : [lines("suppressed", "bounced", list.map((e) => ({ title: e.address ? one(e.address) : "Address not kept", text: [REASON[e.reason] ?? one(e.reason), ". ", e.text], when: h("time", { datetime: e.createdAt }, fmt(e.createdAt)), tone: "bad", href: e.contact ? contactHref(e.contact.id) : null, id: `suppression-${e.id}`, actions: this.#removal(e) })), h("div", { class: "lines-own" }, list.map((e) => this.#entry(e))))]),
+        : [lines("suppressed", "bounced", list.map((e) => ({ title: e.address ? one(e.address) : "Address not kept: its contact was deleted on request", text: [REASON[e.reason] ?? one(e.reason), ". ", e.text, " Contact: ", who(e), ". Reported by: ", reporter(e), "."], when: h("time", { datetime: e.createdAt }, fmt(e.createdAt)), tone: "bad", href: e.contact ? contactHref(e.contact.id) : null, id: `suppression-${e.id}`, actions: this.#removal(e) })), h("div", { class: "lines-own" }, list.map((e) => this.#entry(e))))]),
       ...(this.#search === "" && list.length >= LIST_MAX ? [h("p", { class: "muted small", id: "suppressions-capped" }, `Only the newest ${LIST_MAX} entries are shown. Search for an address to find any other.`)] : []),
       this.#folds.node("suppression-removals-fold", "Removed from this list", removals instanceof Error
         ? errorBox("Could not load the removals.", errorMessages(removals))
@@ -143,7 +146,7 @@ export class SuppressionsView {
         // "generic" is the kernel's own endpoint for a provider's signed
         // reports; any other source is the provider plugin that reported it.
         h("dt", {}, "Reported by"),
-        h("dd", {}, e.source === "generic" ? "A provider's signed report" : `Plugin ${one(e.source)}`),
+        h("dd", {}, reporter(e)),
       ),
       this.#removal(e),
     );

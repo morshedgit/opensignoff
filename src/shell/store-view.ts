@@ -6,11 +6,11 @@
 // plugins' or people's text: shown as text, hidden characters as markers.
 import { type ActivityInfo, type CardContent, type KernelClient, type KindFieldInfo, type KindInfo, type KindListAction, type KindRelated, type QueryOutcome, type RelatedOutcome, type SenderIdentity, type ThingApproval, type ThingInfo, type ThingList, type ThingRead, type ThingRefs, type WorkspaceUser } from "./client.ts";
 import { rowActivity } from "./activity-view.ts";
-import { errorBox, errorMessage, errorMessages, statNote, timeNode } from "./common.ts";
+import { errorBox, errorMessage, errorMessages, noted, statNote, timeNode } from "./common.ts";
 import type { DialogHost } from "./dialog.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { allComponents, checkUi, type StatCardDef } from "./ui.ts";
-import { h, hOn, isPreviewPath, pluginCard, previewFrame, type Child, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, isPreviewPath, pluginCard, previewFrame, type Child, type FormFiles, type FormValues, type VElement, type VNode } from "./vdom.ts";
 import { lines, screen, type Line } from "./arrange.ts";
 import type { Copy } from "./clipboard.ts";
 import { ImageFields, uploadName } from "./image-field.ts";
@@ -332,7 +332,7 @@ export class StoreView {
           (rows.length && view !== "table") || (view === "board" && status)
         ? this.#cardsOrBoard(k, view, list, columns, status, values, actions, activity, refs, mayWrite(me), cards)
         : rows.length
-        ? lines("list", "items", list.map((t) => this.#thingLine(k, t, columns, status, activity, refs, actions)), h(
+        ? lines("list", "items", list.map((t) => this.#thingLine(k, t, columns, status, activity, refs, actions, true)), h(
             "table",
             { id: "store-list" },
             h("thead", {}, h("tr", {}, h("th", {}, "Name"), columns.map((f) => h("th", {}, one(f.title))), h("th", {}, "Made by"), h("th", {}, "Changed"), actions.length ? h("th", {}, "Actions") : null)),
@@ -397,7 +397,7 @@ export class StoreView {
     return lines("list", "numbers", defs.map((d) => {
       const o = got[d.source] as { result?: unknown };
       const obj = o.result && typeof o.result === "object" ? (o.result as Record<string, unknown>) : {};
-      return { title: one(d.label), text: one(formatValue(obj[d.field], d.format, this.#o.format)) };
+      return { title: one(d.label), text: [one(formatValue(obj[d.field], d.format, this.#o.format)), noted(obj)] };
     }), own);
   }
 
@@ -442,8 +442,11 @@ export class StoreView {
         actions.length ? this.#actionsCell(k, actions, t.id, "div") : null,
       );
     };
-    const line = (t: ThingInfo) => this.#thingLine(k, t, shownColumns, status, activity, refs, actions);
-    if (view === "cards" || !status) return lines("list", "items", things.map(line), h("div", { class: "thing-cards", id: "store-cards" }, things.map(card)));
+    // A plugin that draws its own card says there what matters, which the app
+    // can't put in words: that card stays, in the kit's style.
+    const drawable = (all: readonly ThingInfo[], node: VElement) => (k.list?.card ? node : lines("list", "items", all.map(line), node));
+    const line = (t: ThingInfo) => this.#thingLine(k, t, shownColumns, status, activity, refs, actions, false);
+    if (view === "cards" || !status) return drawable(things, h("div", { class: "thing-cards", id: "store-cards" }, things.map(card)));
     return h(
       "div",
       { class: "kanban", id: "store-board", role: "group", "aria-label": `By ${one(status.title)}` },
@@ -453,7 +456,7 @@ export class StoreView {
             "section",
             { class: inLane.length ? "lane" : "lane empty", id: `lane-${i}` },
             h("h4", { class: "lane-head" }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { class: "lab" }, v === "" ? "(none)" : one(v)), " ", h("span", { class: "n" }, String(inLane.length))),
-            inLane.length ? lines("list", "items", inLane.map(line), h("ul", {}, inLane.map((t) => h("li", {}, card(t))))) : null,
+            inLane.length ? drawable(inLane, h("ul", {}, inLane.map((t) => h("li", {}, card(t))))) : null,
             i === 0 && writable ? h("a", { class: "lane-new", href: storeHref(k.name, "new"), id: "lane-new" }, `+ New ${one(k.title).toLowerCase()}`) : null,
           );
         }),
@@ -461,10 +464,23 @@ export class StoreView {
   }
 
   // One thing as a component of the kit may draw it: the columns in words,
-  // its cover, and its running work and actions.
-  #thingLine(k: KindInfo, t: ThingInfo, columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, activity: readonly ActivityInfo[] | null, refs: ThingRefs, actions: readonly KindListAction[]): Line {
-    const said = columns.filter((f) => f.type !== "image" && f.type !== "file").map((f) => (f.name === status?.name ? one(cellText(f, t.data[f.name])) : [cellText(f, t.data[f.name])].filter(Boolean).map((v) => `${one(f.title)}: ${one(v)}`).join(""))).filter(Boolean);
-    return { title: shown(t.name), text: said.join(", "), when: t.updatedAt.slice(0, 10), href: storeHref(k.name, t.id), id: `row-${t.id}`, picture: coverNode(k, t, refs, this.#o.iconOf?.(k.name) ?? "layers", false), actions: [rowActivity(t.id, activity), actions.length ? this.#actionsCell(k, actions, t.id, "div") : null] };
+  // its cover, and what the app itself draws of it: chips, people, files, its
+  // running work and its actions.
+  #thingLine(k: KindInfo, t: ThingInfo, columns: readonly KindFieldInfo[], status: KindFieldInfo | undefined, activity: readonly ActivityInfo[] | null, refs: ThingRefs, actions: readonly KindListAction[], table: boolean): Line {
+    const isFile = (f: KindFieldInfo) => f.type === "image" || f.type === "file";
+    const said = columns.filter((f) => !isFile(f)).flatMap((f) => {
+      const v = cellText(f, t.data[f.name]);
+      return v === "" ? [] : [f.name === status?.name ? one(v) : `${one(f.title)}: ${one(v)}`];
+    });
+    return {
+      title: shown(t.name),
+      text: said.join(", "),
+      when: `${madeBy(t.owner)}, ${t.updatedAt.slice(0, 10)}`,
+      href: storeHref(k.name, t.id),
+      id: `row-${t.id}`,
+      picture: table ? null : coverNode(k, t, refs, this.#o.iconOf?.(k.name) ?? "layers", false),
+      actions: [table ? columns.filter(isFile).map((f) => this.#imageCell(f, t.data[f.name], refs)) : [metaChips(k, t, refs), peopleNode(k, t, refs)], rowActivity(t.id, activity), actions.length ? this.#actionsCell(k, actions, t.id, "div") : null],
+    };
   }
 
   // Issue #301: the plugin's cards for these things, from what is kept
@@ -795,7 +811,7 @@ export class StoreView {
         ? lines("item", "related", visible.map((row) => {
             const [title, ...more] = r.columns;
             const contact = typeof row.contactId === "string" && contacts.has(row.contactId) ? row.contactId : null;
-            return { title: title ? one(formatValue(row[title.field], title.format, this.#o.format)) || "Open the contact" : "", text: more.map((c) => `${one(c.label)}: ${one(formatValue(row[c.field], c.format, this.#o.format))}`).join(", "), href: contact ? `#/contacts/${encodeURIComponent(contact)}` : null };
+            return { title: title ? one(formatValue(row[title.field], title.format, this.#o.format)) || (contact ? "Open the contact" : "") : "", text: more.map((c) => `${one(c.label)}: ${one(formatValue(row[c.field], c.format, this.#o.format))}`).join(", "), href: contact ? `#/contacts/${encodeURIComponent(contact)}` : null };
           }), h(
             "table",
             { class: "table", id: `related-table-${i}` },

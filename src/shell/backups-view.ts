@@ -445,7 +445,7 @@ export class BackupsView {
       "section",
       { id: "backup-list" },
       h("h3", {}, "Backups kept"),
-      v.backups.length ? lines("backups", "history", v.backups.map((b) => ({ title: b.id, text: `${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`, when: this.#when(b.created_at), tone: "good" })), h("ul", {}, v.backups.map((b) => h("li", {}, `${b.id}, `, this.#when(b.created_at), `, ${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`)))) : h("p", { class: "muted" }, "None yet."),
+      v.backups.length ? lines("backups", "history", v.backups.map((b) => ({ title: b.id, text: `${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`, when: this.#when(b.created_at), tone: b.verified === 1 ? "good" : undefined })), h("ul", {}, v.backups.map((b) => h("li", {}, `${b.id}, `, this.#when(b.created_at), `, ${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`)))) : h("p", { class: "muted" }, "None yet."),
     );
   }
 

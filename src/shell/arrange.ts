@@ -63,41 +63,53 @@ function asOf(blocks: readonly Block[], piece: string): string | undefined {
 // card) with the lines in it, as elements of the page. The line's link is on
 // the template's `a` that has no address of its own, else on {{title}}; its
 // picture goes in the class `picture`, and its buttons in the class `actions`,
-// else at the end of the line.
+// else at the end of the line. What stands outside the `each` element belongs
+// to no line. A link never stands in a link, nor a button, and each line's
+// buttons are drawn once, whatever the template says.
 const SLOT = /\{\{(title|text|when|tone)\}\}/;
+const VOID = new Set(["br", "hr", "img"]);
+type Node = readonly [string, readonly (readonly [string, string])[], readonly CardNode[]];
+type At = { line: Line | null; inLink: boolean; own: { link: boolean; actions: boolean; drawn: boolean } };
 function drawLines(template: readonly CardNode[], items: readonly Line[]): readonly VNode[] {
-  const has = (nodes: readonly CardNode[], is: (tag: string, cls: string[], attrs: readonly (readonly [string, string])[]) => boolean): boolean =>
-    nodes.some((n) => typeof n !== "string" && (is(n[0], classes(n[1]), n[1]) || has(n[2], is)));
-  const ownLink = has(template, (tag, _c, attrs) => tag === "a" && !attrs.some(([k]) => k === "href"));
-  const ownActions = has(template, (_t, cls) => cls.includes("actions"));
-  const words = (s: string, it: Line | null): Child[] =>
+  const has = (n: Node, is: (n: Node, inLink: boolean) => boolean, inLink: boolean): boolean => is(n, inLink) || n[2].some((c) => typeof c !== "string" && has(c, is, inLink || n[0] === "a"));
+  const bare = (n: Node) => n[0] === "a" && !n[1].some(([k]) => k === "href");
+  const holds = (n: Node, inLink: boolean) => classes(n[1]).includes("actions") && !inLink && n[0] !== "a" && !VOID.has(n[0]);
+  const words = (s: string, at: At): Child[] =>
     s.split(SLOT).map((x, i) => {
       if (i % 2 === 0) return x;
-      if (!it || x === "tone") return null;
-      return x === "title" && it.href && !ownLink ? h("a", { href: it.href }, it.title) : it[x as "title" | "text" | "when"];
+      if (!at.line || x === "tone") return null;
+      return x === "title" && at.line.href && !at.own.link && !at.inLink ? h("a", { href: at.line.href }, at.line.title) : at.line[x as "title" | "text" | "when"];
     });
-  const one = (n: CardNode, it: Line | null): Child[] => {
-    if (typeof n === "string") return words(n, it);
+  const one = (n: CardNode, at: At): Child[] => {
+    if (typeof n === "string") return words(n, at);
     const [tag, attrs, children] = n;
     const cls = classes(attrs);
-    if (cls.includes("each") && !it) return items.flatMap((x) => draw(n, x));
-    const inside = [...children.flatMap((c) => one(c, it)), it && cls.includes("picture") ? it.picture : null, it && cls.includes("actions") ? it.actions : null];
+    if (cls.includes("each") && !at.line) return items.flatMap((x) => draw(n, x, at.inLink));
+    const inside: At = { ...at, inLink: at.inLink || tag === "a" };
+    const body = children.flatMap((c) => one(c, inside));
+    if (at.line && cls.includes("picture") && !VOID.has(tag)) body.push(at.line.picture);
+    if (at.line && !at.own.drawn && holds(n, at.inLink)) {
+      at.own.drawn = true;
+      body.push(at.line.actions);
+    }
     const out: Attrs = {};
-    for (const [k, v] of attrs) if (k !== "id" && cardAttrAllowed(tag, k, v)) out[k] = k === "class" ? v.replace(/\{\{tone\}\}/g, it?.tone ?? "").replace(/\{\{\w+\}\}/g, "").trim() : v.replace(/\{\{\w+\}\}/g, "");
-    if (tag === "a" && out.href === undefined && it?.href) out.href = it.href;
-    return [element(tag, out, inside)];
+    for (const [k, v] of attrs) if (k !== "id" && cardAttrAllowed(tag, k, v)) out[k] = k === "class" ? v.replace(/\{\{tone\}\}/g, at.line?.tone ?? "").replace(/\{\{\w+\}\}/g, "").trim() : v.replace(/\{\{\w+\}\}/g, "");
+    if (bare(n) && !at.inLink && at.line?.href) out.href = at.line.href;
+    return [element(tag, out, body)];
   };
-  const draw = (n: readonly [string, readonly (readonly [string, string])[], readonly CardNode[]], it: Line): Child[] => {
-    const [made] = one(n, it) as VElement[];
-    const el = it.id ? { ...made, attrs: { ...made.attrs, id: it.id } } : made;
-    const actions = ownActions ? [] : h("div", { class: "line-actions" }, it.actions).children;
-    if (!actions.length) return [el];
-    const box = h("div", { class: "line-actions" }, actions);
-    // A button can't stand in a link.
-    if (el.tag === "a") return [el, box];
+  const draw = (n: Node, line: Line, inLink: boolean): Child[] => {
+    const own = { link: !inLink && has(n, (x, y) => bare(x) && !y, false), actions: has(n, holds, inLink), drawn: false };
+    const [made] = one(n, { line, inLink, own }) as VElement[];
+    const el = line.id ? { ...made, attrs: { ...made.attrs, id: line.id } } : made;
+    const box = own.actions ? null : h("div", { class: "line-actions" }, line.actions);
+    if (!box?.children.length) return [el];
+    if (el.tag === "a" || VOID.has(el.tag) || inLink) return [el, box];
+    // A row holds cells only.
+    const cell = el.tag === "tr" ? el.children.at(-1) : undefined;
+    if (cell?.kind === "el") return [{ ...el, children: [...el.children.slice(0, -1), { ...cell, children: [...cell.children, box] }] }];
     return [{ ...el, children: [...el.children, box] }];
   };
-  return h("div", {}, template.flatMap((n) => one(n, null))).children;
+  return h("div", {}, template.flatMap((n) => one(n, { line: null, inLink: false, own: { link: false, actions: false, drawn: false } }))).children;
 }
 const classes = (attrs: readonly (readonly [string, string])[]) => (attrs.find(([k]) => k === "class")?.[1] ?? "").split(/\s+/);
 // A template may use a few elements the app's own views do not.

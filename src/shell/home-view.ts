@@ -10,7 +10,7 @@
 import { failureView } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import type { KernelClient, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
-import { errorBox, errorMessage, statNote } from "./common.ts";
+import { errorBox, errorMessage, noted, statNote } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import type { HomeCardDef } from "./nav.ts";
 import { h, type VElement, type VNode } from "./vdom.ts";
@@ -170,7 +170,7 @@ export class HomeView {
       const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
       const label = reveal(c.def.label, { newlines: false });
       const value = reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false });
-      return { item: { title: label, text: value }, node: card(h("small", { class: "muted" }, label), h("p", { class: "stat-value" }, value), statNote(obj)) };
+      return { item: { title: label, text: [value, noted(obj)], picture: mark }, node: card(h("small", { class: "muted" }, label), h("p", { class: "stat-value" }, value), statNote(obj)) };
     } catch (err) {
       return { node: card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), errorBox("Could not load this card.", [errorMessage(err)])) };
     }

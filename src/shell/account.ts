@@ -549,7 +549,7 @@ export class AccountViews {
         { button: true, open: newState !== undefined },
       ),
       apps: live.length ? lines("ai-apps", "apps", live.map((t) => ({ title: t.label, text: this.#appSaid(t, who(t.userId), when), tone: "good", id: `token-${t.id}`, actions: this.#appChange(t, when) })), h("ul", { class: "app-list", id: "tokens" }, live.map((t) => this.#appItem(t, who(t.userId), when)))) : h("p", { class: "muted" }, "No app is connected yet."),
-      ended: ended.length ? this.#folds.node("tokens-ended", ended.length === 1 ? "1 app you disconnected" : `${ended.length} apps you disconnected`, lines("ai-apps", "ended", ended.map((t) => ({ title: t.label, text: who(t.userId), when: when(t.revokedAt), id: `token-${t.id}` })), h("ul", {}, ended.map((t) => h("li", { id: `token-${t.id}` }, t.label, h("small", { class: "muted" }, " ", who(t.userId), ", disconnected ", when(t.revokedAt))))))) : null,
+      ended: ended.length ? this.#folds.node("tokens-ended", ended.length === 1 ? "1 app you disconnected" : `${ended.length} apps you disconnected`, lines("ai-apps", "ended", ended.map((t) => ({ title: t.label, text: who(t.userId), when: ["Disconnected ", when(t.revokedAt)], id: `token-${t.id}` })), h("ul", {}, ended.map((t) => h("li", { id: `token-${t.id}` }, t.label, h("small", { class: "muted" }, " ", who(t.userId), ", disconnected ", when(t.revokedAt))))))) : null,
     });
   }
 

@@ -77,7 +77,7 @@ export class ActivityView {
     return h(
       "div",
       { id: "activity-list" },
-      lines("activity", "list", entries.map((e) => ({ title: one(e.title), text: activityLine(e), when: h("time", { datetime: e.startedAt }, when(e.startedAt)), tone: e.state === "failed" ? "bad" : e.state === "done" ? "good" : "wait", href: e.link })), h(
+      lines("activity", "list", entries.map((e) => ({ title: one(e.title), text: [activityLine(e), e.plugin ? `. Plugin ${pluginLabel(e.plugin) ?? "unknown"}` : null], when: h("time", { datetime: e.startedAt }, when(e.startedAt)), tone: e.state === "failed" ? "bad" : e.state === "done" ? "good" : "wait", href: e.link })), h(
         "table",
         {},
         h("thead", {}, h("tr", {}, h("th", {}, "Started"), h("th", {}, "What"), h("th", {}, "State"), h("th", {}, "Progress"), h("th", {}, ""))),

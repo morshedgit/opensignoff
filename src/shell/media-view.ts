@@ -246,7 +246,7 @@ export class MediaView {
     return h(
       "div",
       { id: "media-grid" },
-      lines("media", "files", l.files.map((f) => ({ title: one(f.name), text: [`${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`, f.missing ? ". Missing: not in the backup" : null], tone: f.missing ? "bad" : undefined, href: mediaHref(f.id), picture: RASTER.test(f.contentType) && !f.missing ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"), actions: this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null })), h(
+      lines("media", "files", l.files.map((f) => ({ title: one(f.name), text: [`${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`, f.missing ? ". Missing: not in the backup" : null, f.id === selected ? ". Open now" : null], tone: f.missing ? "bad" : undefined, href: mediaHref(f.id), picture: RASTER.test(f.contentType) && !f.missing ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"), actions: this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null })), h(
         "ul",
         { class: "media-grid" },
         l.files.map((f) =>

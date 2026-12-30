@@ -218,7 +218,7 @@ export class ApprovalInbox {
       // The kernel's own words, when its summary cannot be read.
     }
     const id = typeof a?.approvalId === "string" ? a.approvalId : null;
-    return { title, text: failure ? "Approved, but it failed" : stateLabel(a.state), when: typeof a?.createdAt === "string" ? formatValue(a.createdAt, "datetime", this.#opts.format) : null, tone: failure || a.state === "rejected" ? "bad" : a.state === "approved" ? "good" : "wait", href: id ? `#/approvals/t/${encodeURIComponent(id)}` : null };
+    return { title, text: failure ? "Approved, but it failed" : stateLabel(a.state), when: typeof a?.createdAt === "string" ? formatValue(a.createdAt, "datetime", this.#opts.format) : null, tone: failure || a.state === "rejected" || a.state === "expired" ? "bad" : a.state === "approved" ? "good" : a.state === "pending" ? "wait" : undefined, href: id ? `#/approvals/t/${encodeURIComponent(id)}` : null };
   }
 
   // The digest of each card's payload as shown, sent with a decision.

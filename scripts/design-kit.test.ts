@@ -130,6 +130,26 @@ test("the app draws an arrangement: messages always, a piece it forgets at the e
   assert.equal(t.attrs.class, "each good");
   assert.deepEqual(findAll(t, (e) => e.tag === "a").map((a) => [a.attrs.href, textContent(a)]), [["#/x", "PLevel"]]);
   assert.equal(findAll(t, (e) => e.tag === "p" && textContent(e) === "Go").length, 1);
+  // Whatever the template says, a line keeps its link and its buttons, once,
+  // and neither stands in a link.
+  type T = string | [string, [string, string][], T[]];
+  const cls = (c: string): [string, string][] => [["class", c]];
+  for (const nodes of [
+    [["div", [], [["div", cls("actions"), []], ["a", [], ["More"]], ["div", cls("each"), ["{{title}}"]]]]],
+    [["a", cls("each"), ["{{title}}", ["span", cls("actions"), []]]]],
+    [["div", cls("each"), [["a", [], ["{{title}}", ["span", cls("actions"), []]]]]]],
+    [["div", cls("each"), ["{{title}}", ["p", cls("actions"), []], ["p", cls("actions"), []]]]],
+    [["table", [], [["tr", cls("each"), [["td", [], ["{{title}}"]]]]]]],
+    [["div", cls("each"), ["{{title}}", ["br", cls("actions"), []]]]],
+  ] as T[][]) {
+    const out = draw([{ piece: "fields", as: "kit-t" }], {}, { "kit-t": nodes });
+    const label = JSON.stringify(nodes);
+    const links = findAll(out, (e) => e.tag === "a" && e.attrs.href === "#/x");
+    assert.equal(findAll(out, (e) => e.tag === "button").length, 1, label);
+    assert.equal(links.length, 1, label);
+    assert.equal(findAll(links[0], (e) => e.tag === "button" || (e.tag === "a" && e !== links[0])).length, 0, label);
+    for (const tr of findAll(out, (e) => e.tag === "tr")) assert.ok(tr.children.every((c) => c.kind === "el" && c.tag === "td"), label);
+  }
   assert.ok(textContent(one).includes("Agreed"));
   assert.throws(() => screen("contact", {}, { salary: null }), /not a piece/);
 });

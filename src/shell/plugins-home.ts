@@ -112,7 +112,7 @@ export class PluginsHome {
     return screen("plugins", {}, {
       title: h("h1", {}, "Plugins"),
       _status: status(this.#status, "That did not work."),
-      list: plugins.length ? lines("plugins", "list", plugins.map((p) => ({ title: one(p.displayName), text: p.failing ? "Failing" : p.updateWaiting ? "Update waiting" : null, tone: p.failing ? "bad" : p.updateWaiting ? "wait" : "good", href: pageHref(p.name, ""), id: `plugin-${p.name}`, picture: pluginIcon(p, "tile") })), h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile))) : h("p", { class: "card empty" }, "No plugins are installed."),
+      list: plugins.length ? lines("plugins", "list", plugins.map((p) => ({ title: one(p.displayName), text: [p.updateWaiting ? "Update waiting" : null, p.failing ? "Failing" : null].filter(Boolean).join(", "), tone: p.failing ? "bad" : p.updateWaiting ? "wait" : "good", href: pageHref(p.name, ""), id: `plugin-${p.name}`, picture: pluginIcon(p, "tile") })), h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile))) : h("p", { class: "card empty" }, "No plugins are installed."),
       add: h("p", {}, h("a", { class: "button", href: "#/catalog" }, "Add a plugin")),
       kept: kept === null || (!(kept instanceof Error) && kept.length === 0) ? null : this.#kept(kept),
     });

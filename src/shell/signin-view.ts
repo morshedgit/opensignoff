@@ -148,7 +148,7 @@ export class SigninViews {
       ways: [h("h2", {}, "How you sign in"),
       h("p", { class: "muted", id: "profile-password" }, mine.hasPassword ? (mine.passwords ? "With your email and password." : "Password sign-in is turned off for this workspace.") : "You have no password."),
       mine.logins.length
-        ? lines("profile", "ways", mine.logins.map((l) => ({ title: l.label, text: l.email ?? "Email not shared", when: timeNode(l.linkedAt, "datetime", this.#o.format), tone: "good", id: `login-${l.providerId}`, actions: unlink(l) })), h(
+        ? lines("profile", "ways", mine.logins.map((l) => ({ title: l.label, text: l.email ?? "Email not shared", when: ["Linked ", timeNode(l.linkedAt, "datetime", this.#o.format)], tone: "good", id: `login-${l.providerId}`, actions: unlink(l) })), h(
             "table",
             { class: "table card", id: "my-logins" },
             h("thead", {}, h("tr", {}, ["Provider", "Account email", "Linked", ""].map((c) => h("th", { scope: "col" }, c)))),
@@ -190,7 +190,7 @@ export class SigninViews {
       h("h2", {}, "AI apps signed in as you"),
       statusBox(this.#status.get("grants"), "Could not revoke."),
       grants.length
-        ? lines("profile", "apps", grants.map((g) => ({ title: g.label, text: ["Last used: ", g.lastUsedAt ? timeNode(g.lastUsedAt, "datetime", this.#o.format) : "never"], when: timeNode(g.createdAt, "datetime", this.#o.format), tone: "good", id: `grant-${g.id}`, actions: revoke(g) })), h(
+        ? lines("profile", "apps", grants.map((g) => ({ title: g.label, text: ["Last used: ", g.lastUsedAt ? timeNode(g.lastUsedAt, "datetime", this.#o.format) : "never"], when: ["Allowed ", timeNode(g.createdAt, "datetime", this.#o.format)], tone: "good", id: `grant-${g.id}`, actions: revoke(g) })), h(
             "table",
             { class: "table card", id: "my-grants" },
             h("thead", {}, h("tr", {}, ["App", "Allowed", "Last used", ""].map((c) => h("th", { scope: "col" }, c)))),
