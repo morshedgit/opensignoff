@@ -15,7 +15,7 @@ import { homeTabs } from "./home-view.ts";
 import type { ActivityInfo, ActivityNotice, ActivitySummary, KernelClient } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, type VNode } from "./vdom.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import { pluginLabel } from "./names.ts";
 import { reveal } from "./visible.ts";
 
@@ -77,7 +77,7 @@ export class ActivityView {
     return h(
       "div",
       { id: "activity-list" },
-      h(
+      lines("activity", "list", entries.map((e) => ({ title: one(e.title), text: activityLine(e), when: h("time", { datetime: e.startedAt }, when(e.startedAt)), tone: e.state === "failed" ? "bad" : e.state === "done" ? "good" : "wait", href: e.link })), h(
         "table",
         {},
         h("thead", {}, h("tr", {}, h("th", {}, "Started"), h("th", {}, "What"), h("th", {}, "State"), h("th", {}, "Progress"), h("th", {}, ""))),
@@ -96,7 +96,7 @@ export class ActivityView {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }

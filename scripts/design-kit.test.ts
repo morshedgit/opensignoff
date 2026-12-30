@@ -4,15 +4,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { KIT_BYTES, kitCssProblems } from "../worker/kernel/card-sanitizer.ts";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readCatalog } from "./catalog.ts";
 import { appStylesheet, kitErrors, readParts } from "../worker/kernel/appearance.ts";
+import { reviewSchema } from "../worker/kernel/plugin-review.ts";
 import { partClass } from "../src/shell/parts.ts";
 import { appParts } from "./app-parts.ts";
 import { validateBundle } from "../contract/v0/validate.ts";
 import { fillItems, SCREENS, screenProblems, type ScreensDecl } from "../contract/v0/screens.ts";
-import { arrange, screen } from "../src/shell/arrange.ts";
-import { findAll, h, textContent } from "../src/shell/vdom.ts";
+import { arrange, lines, screen } from "../src/shell/arrange.ts";
+import { findAll, h, hOn, textContent } from "../src/shell/vdom.ts";
 import { askOf } from "../src/shell/ask.ts";
 import type { ShellApproval } from "../src/shell/client.ts";
 import { OWN_TINTS } from "../contract/v0/theme.ts";
@@ -106,17 +107,29 @@ test("negative: a layout the app can't draw is refused", () => {
 });
 
 test("the app draws an arrangement: messages always, a piece it forgets at the end, a list from a template", () => {
+  let clicks = 0;
   const page = () =>
-    screen("contact", { id: "contact" }, { title: h("h1", {}, "Ann"), _status: h("p", {}, "Could not save."), details: h("p", {}, "ann@example.com"), fields: h("p", {}, "own drawing"), consent: h("p", {}, "Agreed"), delete: h("p", {}, "Delete"), actions: null }, { items: { fields: [{ title: "Level", text: "Gold" }] } });
+    screen("contact", { id: "contact" }, { title: h("h1", {}, "Ann"), _status: h("p", {}, "Could not save."), details: h("p", {}, "ann@example.com"), fields: h("div", {}, "From plugins ", lines("contact", "fields", [{ title: "Level", text: "Gold", href: "#/x", id: "row-1", tone: "good", picture: h("span", {}, "P"), actions: hOn("button", { type: "button" }, { click: () => void clicks++ }, "Go") }], h("p", {}, "own drawing"))), consent: h("p", {}, "Agreed"), delete: h("p", {}, "Delete"), actions: null });
   // Without a layout, exactly the app's own page.
-  assert.equal(textContent(arrange(page(), null)), "AnnCould not save.ann@example.comown drawingAgreedDelete");
-  const draw = (blocks: unknown[], more = {}, parts = {}) => arrange(page(), { screens: { contact: { blocks, ...more } } as ScreensDecl, parts, css: "" });
+  assert.equal(textContent(arrange(page(), null)), "AnnCould not save.ann@example.comFrom plugins own drawingAgreedDelete");
+  const draw = (blocks: unknown[], more = {}, parts = {}) => arrange(page(), { screens: { contact: { blocks, ...more } } as ScreensDecl, parts });
   assert.equal(textContent(draw(["title", "delete"], { hide: ["fields", "consent", "details"] })), "AnnCould not save.Delete");
   const template = { "kit-t": [["ul", [], [["li", [["class", "each"]], ["{{title}}: {{text}}"]]]]] };
   const one = draw(["title", { piece: "fields", as: "kit-t" }, { piece: "consent", as: "kit-t" }], {}, template);
-  const drawn = findAll(one, (e) => e.tag === "os-part");
-  assert.equal(drawn.length, 1, "only a list of lines");
-  assert.deepEqual(drawn[0].card!.nodes, [["ul", [], [["li", [["class", "each"]], ["Level: Gold"]]]]]);
+  const row = findAll(one, (e) => e.attrs.id === "row-1");
+  assert.equal(row.length, 1, "only a list of lines");
+  // The title opens it, its buttons stand at the end, the heading stays.
+  assert.equal(textContent(row[0]), "Level: GoldGo");
+  assert.match(textContent(one), /From plugins Level: Gold/);
+  assert.deepEqual(findAll(row[0], (e) => e.tag === "a").map((a) => [a.attrs.href, textContent(a)]), [["#/x", "Level"]]);
+  void findAll(row[0], (e) => e.tag === "button")[0].on.click!("" as never);
+  assert.equal(clicks, 1);
+  // A template may say where the link, the picture and the buttons go.
+  const tile = { "kit-t": [["div", [["class", "each {{tone}}"], ["id", "x"]], [["a", [["class", "open"]], [["span", [["class", "picture"]], []], "{{title}}"]], ["p", [["class", "actions"]], []]]]] };
+  const t = findAll(draw([{ piece: "fields", as: "kit-t" }], {}, tile), (e) => e.attrs.id === "row-1")[0];
+  assert.equal(t.attrs.class, "each good");
+  assert.deepEqual(findAll(t, (e) => e.tag === "a").map((a) => [a.attrs.href, textContent(a)]), [["#/x", "PLevel"]]);
+  assert.equal(findAll(t, (e) => e.tag === "p" && textContent(e) === "Go").length, 1);
   assert.ok(textContent(one).includes("Agreed"));
   assert.throws(() => screen("contact", {}, { salary: null }), /not a piece/);
 });
@@ -223,4 +236,21 @@ test("the approval of a design says what it covers and what it leaves out", () =
   assert.match(text, /every screen looks, approvals and sign-in included/);
   assert.match(said({ kind: "plugin_install", next: files({ layout: { screens: { approval: { blocks: [{ fold: "More", blocks: ["risks"] }] } } } }) }), /It folds away: What is new or risky on One approval/);
   assert.match(text, /Rearrange these screens: One approval\. It leaves out: What is new or risky on One approval/);
+});
+
+test("each list of a screen is marked by its view, so a component can draw it", () => {
+  const dir = new URL("../src/shell/", import.meta.url);
+  const src = readdirSync(dir).map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");
+  for (const [id, s] of Object.entries(SCREENS))
+    for (const [name, piece] of Object.entries(s.pieces)) assert.equal(src.includes(`lines("${id}", "${name}"`), piece.items === true, `${id}.${name}`);
+});
+
+test("a component may colour a line by its state, and a review may name any guideline", () => {
+  const part = { name: "kit-a", title: "A", for: "items", html: '<ul><li class="each row {{tone}}">{{title}}</li></ul>' };
+  const { parts, problems } = readParts(JSON.stringify([part]));
+  assert.deepEqual(problems, []);
+  assert.match(parts[0].html, /class="each row \{\{tone\}\}"/);
+  assert.equal(readParts(JSON.stringify([{ ...part, html: '<ul><li class="each {{x}}">a</li></ul>' }])).parts.length, 0);
+  // The guidelines are a document: a new one needs no change here.
+  assert.doesNotMatch(JSON.stringify(reviewSchema), /"maximum"/);
 });

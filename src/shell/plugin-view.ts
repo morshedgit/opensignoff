@@ -12,7 +12,7 @@ import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
 import { h, hOn, type FormFiles, type FormValues, type VNode, previewFrame } from "./vdom.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import type { FormatOptions } from "./format.ts";
 
 // How many of the newest log lines the plugin's About panel shows.
@@ -171,7 +171,7 @@ export class PluginView {
       .then((all) => all.filter((k) => k.owner === plugin.name && k.menu))
       .catch(() => []);
     const links = [...kinds.map((k) => ({ href: `#/store/${encodeURIComponent(k.name)}`, label: k.plural })), ...pages.filter((p) => p.menu).map((p) => ({ href: `#/page/${plugin.name}/${encodeURIComponent(p.id)}`, label: p.title }))];
-    return links.length ? h("p", { class: "buttons", id: "plugin-places" }, links.map((l) => h("a", { class: "button", href: l.href }, `Open ${reveal(l.label, { newlines: false })}`))) : null;
+    return links.length ? lines("plugin", "places", links.map((l) => ({ title: reveal(l.label, { newlines: false }), href: l.href })), h("p", { class: "buttons", id: "plugin-places" }, links.map((l) => h("a", { class: "button", href: l.href }, `Open ${reveal(l.label, { newlines: false })}`)))) : null;
   }
 
   // Working, failing, missing a key or an update waiting.

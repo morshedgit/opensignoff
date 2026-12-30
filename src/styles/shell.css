@@ -431,7 +431,9 @@ pre.diff .skip { color: var(--muted); }
   .columns-3.wide-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
   .columns-3.wide-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
 }
-.slot-part-frame, .slot-card.slot-part { max-height: none; cursor: auto; }
+.piece-lines { min-width: 0; }
+.line-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lines-own { display: contents; }
 /* The Plugins page as app tiles (issue #270): the icon, the name under it,
    the version and a badge. At least 128 px icons; three across on a phone
    (below), where the icon takes its column's width. */

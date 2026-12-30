@@ -15,6 +15,7 @@ import { KernelApiError, type KernelClient, type SuppressionInfo, type Suppressi
 import { errorBox, errorMessages, Folds } from "./common.ts";
 import { contactHref } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
+import { lines } from "./arrange.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
 import { reveal } from "./visible.ts";
 
@@ -89,7 +90,7 @@ export class SuppressionsView {
       this.#searchForm(),
       ...(list.length === 0
         ? [h("p", { class: "card empty", id: "suppressions-empty" }, this.#search === "" ? "No address has bounced or complained." : "That address is not on the suppression list.")]
-        : list.map((e) => this.#entry(e))),
+        : [lines("suppressed", "bounced", list.map((e) => ({ title: e.address ? one(e.address) : "Address not kept", text: [REASON[e.reason] ?? one(e.reason), ". ", e.text], when: h("time", { datetime: e.createdAt }, fmt(e.createdAt)), tone: "bad", href: e.contact ? contactHref(e.contact.id) : null, id: `suppression-${e.id}`, actions: this.#removal(e) })), h("div", { class: "lines-own" }, list.map((e) => this.#entry(e))))]),
       ...(this.#search === "" && list.length >= LIST_MAX ? [h("p", { class: "muted small", id: "suppressions-capped" }, `Only the newest ${LIST_MAX} entries are shown. Search for an address to find any other.`)] : []),
       this.#folds.node("suppression-removals-fold", "Removed from this list", removals instanceof Error
         ? errorBox("Could not load the removals.", errorMessages(removals))
@@ -144,16 +145,20 @@ export class SuppressionsView {
         h("dt", {}, "Reported by"),
         h("dd", {}, e.source === "generic" ? "A provider's signed report" : `Plugin ${one(e.source)}`),
       ),
-      this.#confirm === e.id
-        ? h(
-            "div",
-            { class: "confirm" },
-            h("span", {}, "Remove this address from the suppression list? Removing it gives no consent by itself: marketing goes to this person only if they agreed."),
-            hOn("button", { type: "button", class: "danger", id: `suppression-remove-now-${e.id}` }, { click: () => this.remove(e.id) }, "Remove from the list"),
-            hOn("button", { type: "button", id: `suppression-remove-cancel-${e.id}` }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
-          )
-        : hOn("button", { type: "button", class: "danger", id: `suppression-remove-${e.id}` }, { click: () => ((this.#confirm = e.id), (this.#status = undefined), this.#o.onChange()) }, "Remove from the list"),
+      this.#removal(e),
     );
+  }
+
+  #removal(e: SuppressionInfo): VNode {
+    return this.#confirm === e.id
+      ? h(
+          "div",
+          { class: "confirm" },
+          h("span", {}, "Remove this address from the suppression list? Removing it gives no consent by itself: marketing goes to this person only if they agreed."),
+          hOn("button", { type: "button", class: "danger", id: `suppression-remove-now-${e.id}` }, { click: () => this.remove(e.id) }, "Remove from the list"),
+          hOn("button", { type: "button", id: `suppression-remove-cancel-${e.id}` }, { click: () => ((this.#confirm = null), this.#o.onChange()) }, "Cancel"),
+        )
+      : hOn("button", { type: "button", class: "danger", id: `suppression-remove-${e.id}` }, { click: () => ((this.#confirm = e.id), (this.#status = undefined), this.#o.onChange()) }, "Remove from the list");
   }
 
   // Public so tests can drive it the same way the DOM applier does.

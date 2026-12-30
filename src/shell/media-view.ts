@@ -30,7 +30,7 @@ import { placeholder, thumb } from "./media-parts.ts";
 import { pluginLabel } from "./names.ts";
 import { storeHref } from "./store-view.ts";
 import { h, hOn, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type MediaOptions = {
@@ -246,7 +246,7 @@ export class MediaView {
     return h(
       "div",
       { id: "media-grid" },
-      h(
+      lines("media", "files", l.files.map((f) => ({ title: one(f.name), text: [`${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`, f.missing ? ". Missing: not in the backup" : null], tone: f.missing ? "bad" : undefined, href: mediaHref(f.id), picture: RASTER.test(f.contentType) && !f.missing ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"), actions: this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null })), h(
         "ul",
         { class: "media-grid" },
         l.files.map((f) =>
@@ -266,7 +266,7 @@ export class MediaView {
             this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null,
           ),
         ),
-      ),
+      )),
       l.error ? errorBox("Could not load more files.", l.error) : null,
       l.next ? hOn("button", { type: "button", class: "small", id: "media-more" }, { click: () => this.more(), busy: "Loading…" }, "Show more") : null,
     );

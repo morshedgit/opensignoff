@@ -564,7 +564,7 @@ export class Shell {
   #foldsOf = "";
   #look(): Look | null {
     const a = this.#nav?.data.appearance;
-    return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, css: a.components?.css, folds: this.#layoutFolds } : null;
+    return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, folds: this.#layoutFolds } : null;
   }
 
   // The same for the pages before sign-in, which ask the kernel for it.

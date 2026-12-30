@@ -59,7 +59,7 @@ import { footerText, type FooterOptions } from "../../contract/v0/footer.ts";
 import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, listSections, OWN_VALUES_TRUST, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
 import { askOf, askTitle } from "./ask.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen, type Line } from "./arrange.ts";
 
 // How many tickets the list shows at first, and at most (Show more).
 const LIST_PAGE = 50;
@@ -183,11 +183,42 @@ export class ApprovalInbox {
       _failed: [...this.#failed].map(([id, f]) => this.#failedNotice(id, f.title, f.failure, true)),
       tabs: switcher,
       list: [readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
-      listed.length ? shown.map(({ s, card }) => (card ? this.#safeCard(card, readOnly) : this.#lineCard(s))) : h("p", { class: "card empty" }, empty)],
+      listed.length ? this.#list(shown, readOnly) : h("p", { class: "card empty" }, empty)],
       more: more
         ? hOn("button", { type: "button", id: "approvals-more" }, { click: () => this.more() }, "Show more")
         : null,
     });
+  }
+
+  // The open ones as cards; each run of closed ones is a list.
+  #list(shown: readonly { s: ShellApprovalSummary; card: ShellApproval | null }[], readOnly: boolean): VNode[] {
+    const out: VNode[] = [];
+    let run: ShellApprovalSummary[] = [];
+    const end = () => {
+      if (run.length) out.push(lines("approvals", "list", run.map((a) => this.#line(a)), h("div", { class: "lines-own" }, run.map((a) => this.#lineCard(a)))));
+      run = [];
+    };
+    for (const { s, card } of shown) {
+      if (!card) run.push(s);
+      else {
+        end();
+        out.push(this.#safeCard(card, readOnly));
+      }
+    }
+    end();
+    return out;
+  }
+
+  #line(a: ShellApprovalSummary): Line {
+    const failure = failureView(a);
+    let title: Child = "An approval";
+    try {
+      title = askTitle(a);
+    } catch {
+      // The kernel's own words, when its summary cannot be read.
+    }
+    const id = typeof a?.approvalId === "string" ? a.approvalId : null;
+    return { title, text: failure ? "Approved, but it failed" : stateLabel(a.state), when: typeof a?.createdAt === "string" ? formatValue(a.createdAt, "datetime", this.#opts.format) : null, tone: failure || a.state === "rejected" ? "bad" : a.state === "approved" ? "good" : "wait", href: id ? `#/approvals/t/${encodeURIComponent(id)}` : null };
   }
 
   // The digest of each card's payload as shown, sent with a decision.

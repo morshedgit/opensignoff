@@ -19,8 +19,8 @@ export type ScreenDecl = {
   // A decision, or who gets in and what runs: best with the app's own words
   // only, so no headings of the layout's.
   plain?: true;
-  // Its pieces, by id. `items`: a list of short lines a kit component can
-  // draw (`as`).
+  // Its pieces, by id. `items`: it holds a list, whose lines a kit component
+  // can draw (`as`).
   pieces: Record<string, { title: string; rule: PieceRule; items?: true }>;
 };
 const p = (title: string, rule: PieceRule, items?: true) => ({ title, rule, ...(items ? { items } : {}) });
@@ -34,26 +34,26 @@ export const SCREENS: Readonly<Record<string, ScreenDecl>> = {
   recover: { title: "Recover a sign-in", public: true, plain: true, pieces: { title, intro: p("What it does", "show"), form: p("The form", "show"), links: p("Back to sign in", "reach") } },
   authorize: { title: "Allow an AI app", plain: true, pieces: { title: p("The question", "top"), facts: p("Which app, and what it gets", "top"), decision: p("Allow or deny", "show") } },
   approval: { title: "One approval", plain: true, pieces: { ask: p("What happens, to whom and how many", "top"), risks: p("What is new or risky", "top"), content: p("What goes out", "show"), decision: p("The buttons", "show"), details: p("Everything else", "reach") } },
-  approvals: { title: "Approvals", plain: true, pieces: { title, tabs: p("Waiting, all, asked by you", "show"), list: p("The approvals", "show"), more: p("Show more", "reach") } },
-  home: { title: "Home", plain: true, pieces: { title, tabs: p("Today and Activity", "reach"), waiting: p("Waiting for a decision", "show"), failures: p("Approved, but failed", "show"), sends: p("Messages sent today", "free", true), plugins: p("Cards from plugins", "free", true) } },
-  activity: { title: "Activity", pieces: { title, tabs: p("Today and Activity", "reach"), intro, list: p("What ran", "show") } },
-  contacts: { title: "Contacts", pieces: { title, intro, add: p("The form to add a contact", "show"), search: p("Search and Add a contact", "show"), filters: p("Filters", "reach"), list: p("The people", "show") } },
+  approvals: { title: "Approvals", plain: true, pieces: { title, tabs: p("Waiting, all, asked by you", "show"), list: p("The approvals", "show", true), more: p("Show more", "reach") } },
+  home: { title: "Home", plain: true, pieces: { title, tabs: p("Today and Activity", "reach"), waiting: p("Waiting for a decision", "show", true), failures: p("Approved, but failed", "show", true), sends: p("Messages sent today", "free", true), plugins: p("Cards from plugins", "free", true) } },
+  activity: { title: "Activity", pieces: { title, tabs: p("Today and Activity", "reach"), intro, list: p("What ran", "show", true) } },
+  contacts: { title: "Contacts", pieces: { title, intro, add: p("The form to add a contact", "show"), search: p("Search and Add a contact", "show"), filters: p("Filters", "reach"), list: p("The people", "show", true) } },
   contact: { title: "One contact", pieces: { title: p("The name", "show"), details: p("Email, phone and Edit", "show"), fields: p("Details plugins keep", "free", true), actions: p("What plugins can do", "reach"), consent: p("Marketing consent", "show"), delete: p("Delete on request", "reach") } },
-  suppressed: { title: "Suppressed", pieces: { title, intro, check: p("Check an address", "show"), bounced: p("Bounced or marked as spam", "show"), deleted: p("Deleted on request", "show") } },
-  media: { title: "Media", pieces: { title, intro, upload: p("Add a file", "reach"), filters: p("Search and filters", "show"), files: p("The files and the open one", "show") } },
-  list: { title: "A list a plugin keeps", pieces: { title: p("The title and New", "show"), tabs: p("Lists that belong together", "show"), numbers: p("Its numbers", "free"), items: p("The items", "show") } },
-  item: { title: "One item of a plugin", pieces: { main: p("The item, its state, Save and Delete", "show"), related: p("Related records", "free"), uses: p("What it uses", "free"), usedby: p("What uses it", "free") } },
-  plugins: { title: "Plugins", plain: true, pieces: { title, list: p("The plugins", "show"), add: p("Add a plugin", "reach"), kept: p("Data of removed plugins", "reach") } },
-  catalog: { title: "Catalog", plain: true, pieces: { title, intro, list: p("The plugins to add", "show") } },
-  plugin: { title: "One plugin", plain: true, pieces: { title: p("Its name and whether it works", "show"), about: p("What it does", "free"), places: p("Where its things are", "free"), tabs: p("Its pages", "show"), page: p("Its settings", "show"), setup: p("Its keys and website", "show"), manage: p("Permissions, log and Uninstall", "reach") } },
-  business: { title: "Business", pieces: { title, intro, identity: p("Name and address", "show"), sender: p("Where emails come from", "show"), senders: p("Other senders", "reach") } },
-  sending: { title: "Sending limits", pieces: { title, today: p("Sent today, and the limit", "show"), limits: p("The limits", "show"), history: p("Who changed what", "free") } },
+  suppressed: { title: "Suppressed", pieces: { title, intro, check: p("Check an address", "show"), bounced: p("Bounced or marked as spam", "show", true), deleted: p("Deleted on request", "show", true) } },
+  media: { title: "Media", pieces: { title, intro, upload: p("Add a file", "reach"), filters: p("Search and filters", "show"), files: p("The files and the open one", "show", true) } },
+  list: { title: "A list a plugin keeps", pieces: { title: p("The title and New", "show"), tabs: p("Lists that belong together", "show"), numbers: p("Its numbers", "free", true), items: p("The items", "show", true) } },
+  item: { title: "One item of a plugin", pieces: { main: p("The item, its state, Save and Delete", "show"), related: p("Related records", "free", true), uses: p("What it uses", "free", true), usedby: p("What uses it", "free", true) } },
+  plugins: { title: "Plugins", plain: true, pieces: { title, list: p("The plugins", "show", true), add: p("Add a plugin", "reach"), kept: p("Data of removed plugins", "reach", true) } },
+  catalog: { title: "Catalog", plain: true, pieces: { title, intro, list: p("The plugins to add", "show", true) } },
+  plugin: { title: "One plugin", plain: true, pieces: { title: p("Its name and whether it works", "show"), about: p("What it does", "free"), places: p("Where its things are", "free", true), tabs: p("Its pages", "show"), page: p("Its settings", "show"), setup: p("Its keys and website", "show"), manage: p("Permissions, log and Uninstall", "reach") } },
+  business: { title: "Business", pieces: { title, intro, identity: p("Name and address", "show"), sender: p("Where emails come from", "show"), senders: p("Other senders", "reach", true) } },
+  sending: { title: "Sending limits", pieces: { title, today: p("Sent today, and the limit", "show"), limits: p("The limits", "show"), history: p("Who changed what", "free", true) } },
   appearance: { title: "Appearance", pieces: { title, choices: p("Light or dark, theme and layout", "show"), more: p("Themes and components", "reach"), developer: p("The design kit", "reach") } },
-  team: { title: "Team", plain: true, pieces: { title, people: p("The people", "show"), invite: p("Invite someone", "reach") } },
-  "sign-in-settings": { title: "Sign-in", plain: true, pieces: { title, intro, passwords: p("Passwords", "show"), providers: p("Other ways to sign in", "show"), form: p("The provider being set up", "show"), add: p("Add another way", "reach") } },
-  "ai-apps": { title: "AI apps", plain: true, pieces: { title, intro, connect: p("Connect an app", "reach"), apps: p("The connected apps", "show"), ended: p("Apps you disconnected", "free") } },
-  backups: { title: "Backups", plain: true, pieces: { title, intro, health: p("The last good backup, and a missed one", "show"), now: p("Back up now", "reach"), key: p("The key", "show"), place: p("Where they go", "show"), schedule: p("When they run", "show"), history: p("History", "reach"), restore: p("Restore", "reach"), keys: p("The key of your connected services", "show") } },
-  profile: { title: "Profile", plain: true, pieces: { title, person: p("Who you are", "show"), ways: p("How you sign in", "show"), link: p("Link an account", "reach"), apps: p("AI apps signed in as you", "show") } },
+  team: { title: "Team", plain: true, pieces: { title, people: p("The people", "show", true), invite: p("Invite someone", "reach") } },
+  "sign-in-settings": { title: "Sign-in", plain: true, pieces: { title, intro, passwords: p("Passwords", "show"), providers: p("Other ways to sign in", "show", true), form: p("The provider being set up", "show"), add: p("Add another way", "reach") } },
+  "ai-apps": { title: "AI apps", plain: true, pieces: { title, intro, connect: p("Connect an app", "reach"), apps: p("The connected apps", "show", true), ended: p("Apps you disconnected", "free", true) } },
+  backups: { title: "Backups", plain: true, pieces: { title, intro, health: p("The last good backup, and a missed one", "show"), now: p("Back up now", "reach"), key: p("The key", "show"), place: p("Where they go", "show"), schedule: p("When they run", "show"), history: p("History", "reach", true), restore: p("Restore", "reach"), keys: p("The key of your connected services", "show") } },
+  profile: { title: "Profile", plain: true, pieces: { title, person: p("Who you are", "show"), ways: p("How you sign in", "show", true), link: p("Link an account", "reach"), apps: p("AI apps signed in as you", "show", true) } },
 };
 
 // ---------------------------------------------------------------- a layout's arrangement
@@ -144,7 +144,9 @@ export function screenProblems(screens: unknown): { path: string; message: strin
 
 // What a piece with `items` holds, and what a component's template may show
 // of each: {{title}}, {{text}}, {{when}}, and {{tone}} in a class (good,
-// wait or bad). The element with the class `each` is drawn once per line.
+// wait or bad). The element with the class `each` is drawn once per line. On
+// the app's screens arrange.ts draws it, with each line's link, picture and
+// buttons; `fillItems` is for the Components page.
 export type PieceItem = { title: string; text?: string; when?: string; tone?: "good" | "wait" | "bad" };
 export type TemplateNode = string | [string, [string, string][], TemplateNode[]];
 

@@ -8,10 +8,10 @@
 // Secrets: the client secret and the setup token are never put back into a
 // form after a failed submit, and the kernel never sends a secret back.
 import { type KernelClient, type McpTokenInfo, type MySignin, type OAuthConsentInfo, type SigninConfig, type SigninField, type SigninOptions, type SigninPreset, type SigninProvider, type SigninSettings, type WorkspaceUser } from "./client.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
-import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, type FormValues, type Child, type VNode } from "./vdom.ts";
 
 export type SigninViewOptions = {
   client: KernelClient;
@@ -138,6 +138,7 @@ export class SigninViews {
     }
     const said = note ? PROFILE_NOTES[note] : undefined;
     const linked = new Set(mine.logins.map((l) => l.providerId));
+    const unlink = (l: (typeof mine.logins)[number]) => hOn("button", { type: "button", id: `unlink-${l.providerId}` }, { click: () => this.unlink(l.providerId, l.label) }, "Remove");
     const free = mine.providers.filter((p) => !linked.has(p.id));
     return screen("profile", { class: "account", id: "profile" }, {
       title: h("h1", {}, "Profile"),
@@ -147,7 +148,7 @@ export class SigninViews {
       ways: [h("h2", {}, "How you sign in"),
       h("p", { class: "muted", id: "profile-password" }, mine.hasPassword ? (mine.passwords ? "With your email and password." : "Password sign-in is turned off for this workspace.") : "You have no password."),
       mine.logins.length
-        ? h(
+        ? lines("profile", "ways", mine.logins.map((l) => ({ title: l.label, text: l.email ?? "Email not shared", when: timeNode(l.linkedAt, "datetime", this.#o.format), tone: "good", id: `login-${l.providerId}`, actions: unlink(l) })), h(
             "table",
             { class: "table card", id: "my-logins" },
             h("thead", {}, h("tr", {}, ["Provider", "Account email", "Linked", ""].map((c) => h("th", { scope: "col" }, c)))),
@@ -161,11 +162,11 @@ export class SigninViews {
                   h("td", {}, l.label),
                   h("td", {}, l.email ?? "Not shared"),
                   h("td", {}, timeNode(l.linkedAt, "datetime", this.#o.format)),
-                  h("td", {}, hOn("button", { type: "button", id: `unlink-${l.providerId}` }, { click: () => this.unlink(l.providerId, l.label) }, "Remove")),
+                  h("td", {}, unlink(l)),
                 ),
               ),
             ),
-          )
+          ))
         : h("p", { class: "muted" }, "No sign-in provider is linked.")],
       link: free.length
         ? [
@@ -184,11 +185,12 @@ export class SigninViews {
 
   // Issue #406: the AI apps signed in as you with OAuth, each with Revoke.
   #appsSignedIn(grants: McpTokenInfo[]): (VNode | null)[] {
+    const revoke = (g: McpTokenInfo) => hOn("button", { type: "button", class: "danger", id: `revoke-grant-${g.id}` }, { click: () => this.revokeGrant(g) }, "Revoke");
     return [
       h("h2", {}, "AI apps signed in as you"),
       statusBox(this.#status.get("grants"), "Could not revoke."),
       grants.length
-        ? h(
+        ? lines("profile", "apps", grants.map((g) => ({ title: g.label, text: ["Last used: ", g.lastUsedAt ? timeNode(g.lastUsedAt, "datetime", this.#o.format) : "never"], when: timeNode(g.createdAt, "datetime", this.#o.format), tone: "good", id: `grant-${g.id}`, actions: revoke(g) })), h(
             "table",
             { class: "table card", id: "my-grants" },
             h("thead", {}, h("tr", {}, ["App", "Allowed", "Last used", ""].map((c) => h("th", { scope: "col" }, c)))),
@@ -202,11 +204,11 @@ export class SigninViews {
                   h("td", {}, g.label),
                   h("td", {}, timeNode(g.createdAt, "datetime", this.#o.format)),
                   h("td", {}, g.lastUsedAt ? timeNode(g.lastUsedAt, "datetime", this.#o.format) : "Never"),
-                  h("td", {}, hOn("button", { type: "button", class: "danger", id: `revoke-grant-${g.id}` }, { click: () => this.revokeGrant(g) }, "Revoke")),
+                  h("td", {}, revoke(g)),
                 ),
               ),
             ),
-          )
+          ))
         : h("p", { class: "muted" }, "None. An AI app that signs in to this workspace as you is listed here, and you can revoke it."),
     ];
   }
@@ -352,6 +354,14 @@ export class SigninViews {
       return h("section", {}, h("h1", {}, "Sign-in"), errorBox("Could not load the sign-in settings.", errorMessages(err)));
     }
     const editing = this.#editing;
+    const state = (p: (typeof s.providers)[number]) => (!p.secretSet ? "No client secret" : p.enabled ? "On" : "Off");
+    const controls = (p: (typeof s.providers)[number]): Child[] => [
+      hOn("button", { type: "button", id: `edit-${p.id}` }, { click: () => ((this.#editing = { id: p.id }), this.#o.onChange()) }, "Edit"),
+      " ",
+      hOn("button", { type: "button", id: `toggle-${p.id}` }, { click: () => this.toggle(p) }, p.enabled ? "Turn off" : "Turn on"),
+      " ",
+      this.#removeControl(p),
+    ];
     return screen("sign-in-settings", { class: "account", id: "signin-settings" }, {
       title: h("h1", {}, "Sign-in"),
       intro: h(
@@ -377,7 +387,7 @@ export class SigninViews {
             "Sign-in providers cannot be used on this deploy: it has no app host (APP_HOST) for a provider to send people back to, so no sign-in button is shown. Set the app host (docs/deploy.md section 8), deploy again, and the callback addresses appear here.",
           ),
       s.providers.length
-        ? h(
+        ? lines("sign-in-settings", "providers", s.providers.map((p) => ({ title: p.label, text: `${state(p)}, ${p.linked} ${p.linked === 1 ? "person" : "people"} linked`, tone: p.secretSet && p.enabled ? "good" : "wait", id: `provider-${p.id}`, actions: controls(p) })), h(
             "table",
             { class: "table card", id: "signin-providers-table" },
             h("thead", {}, h("tr", {}, ["Name", "Status", "People linked", ""].map((c) => h("th", { scope: "col" }, c)))),
@@ -389,21 +399,13 @@ export class SigninViews {
                   "tr",
                   { id: `provider-${p.id}` },
                   h("td", {}, p.label),
-                  h("td", {}, !p.secretSet ? "No client secret" : p.enabled ? "On" : "Off"),
+                  h("td", {}, state(p)),
                   h("td", {}, String(p.linked)),
-                  h(
-                    "td",
-                    {},
-                    hOn("button", { type: "button", id: `edit-${p.id}` }, { click: () => ((this.#editing = { id: p.id }), this.#o.onChange()) }, "Edit"),
-                    " ",
-                    hOn("button", { type: "button", id: `toggle-${p.id}` }, { click: () => this.toggle(p) }, p.enabled ? "Turn off" : "Turn on"),
-                    " ",
-                    this.#removeControl(p),
-                  ),
+                  h("td", {}, controls(p)),
                 ),
               ),
             ),
-          )
+          ))
         : h("p", { class: "muted" }, "None yet.")],
       form: editing ? this.#form(s, editing) : null,
       add: editing

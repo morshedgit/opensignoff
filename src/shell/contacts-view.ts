@@ -25,7 +25,7 @@ import { CONTACT_LIST_MAX, KernelApiError, type ContactMounts, type ContactDelet
 import { errorBox, errorMessages, timeNode } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type Child, type FormValues, type VNode } from "./vdom.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type ContactsOptions = {
@@ -330,7 +330,7 @@ export class ContactsView {
             ? h("p", { class: "card empty", id: "contacts-no-match" }, "No contact matches the filters.")
             : h("p", { class: "card empty", id: "contacts-empty" }, "No contacts yet.")
         : [
-            h(
+            lines("contacts", "list", contacts.map((c) => ({ title: c.name && c.name.text.trim() !== "" ? one(c.name.text) : "No name", text: [c.email, c.phone].filter((x) => x).map((x) => one(x!)).join(", "), when: timeNode(c.updatedAt, "date", this.#o.format), href: contactHref(c.id), id: `contact-${c.id}`, actions: actions.length && me ? this.#actions.menu(actions, me, contactRowTarget(c.id)) : null })), h(
               "table",
               { class: "table", id: "contacts-table" },
               h("thead", {}, h("tr", {}, [...["Name", "Email", "Phone", "Updated"], ...(actions.length ? ["Plugin actions"] : [])].map((c) => h("th", { scope: "col" }, c)))),
@@ -351,7 +351,7 @@ export class ContactsView {
                   ),
                 ),
               ),
-            ),
+            )),
             h(
               "p",
               { class: "muted small", id: "contacts-count" },
@@ -433,7 +433,7 @@ export class ContactsView {
     }
     return [
       h("p", { class: "muted" }, `${how} No personal detail is kept here. A plugin confirms by handling the deletion without an error; a plugin that did not confirm may still keep data about that person, so check it.`),
-      h(
+      lines("suppressed", "deleted", list.map((d) => ({ title: "A contact, on request", text: this.#removed(d), when: timeNode(d.deletedAt, "datetime", this.#o.format), tone: d.plugins.every((p) => p.status === "confirmed") ? "good" : "wait", id: `contact-deletion-${d.id}`, actions: this.#told(d) })), h(
         "table",
         { class: "table", id: "contact-deletions-table" },
         h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Deleted"), h("th", { scope: "col" }, "Removed"), h("th", { scope: "col" }, "Plugins"))),
@@ -445,23 +445,23 @@ export class ContactsView {
               "tr",
               { id: `contact-deletion-${d.id}` },
               h("td", {}, timeNode(d.deletedAt, "datetime", this.#o.format)),
-              h("td", {}, `${d.counts.timelineEntries} history entries, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`),
-              h(
-                "td",
-                {},
-                d.plugins.length === 0
-                  ? h("span", { class: "muted" }, "No plugin could hold this contact's data.")
-                  : h(
-                      "ul",
-                      {},
-                      d.plugins.map((p) => h("li", { class: p.status === "confirmed" ? "ok" : "attention" }, h("code", {}, one(p.plugin)), ` ${STATUS_WORDS[p.status] ?? p.status}`)),
-                    ),
-              ),
+              h("td", {}, this.#removed(d)),
+              h("td", {}, this.#told(d)),
             ),
           ),
         ),
-      ),
+      )),
     ];
+  }
+
+  #removed(d: ContactDeletionInfo): string {
+    return `${d.counts.timelineEntries} history entries, ${d.counts.consentRecords} consent records, ${d.counts.approvalsWithdrawn} waiting sign-offs withdrawn${d.counts.sendsEnded ? `, ${d.counts.sendsEnded} approved messages stopped before sending` : ""}`;
+  }
+
+  // The plugins that were told, and whether each confirmed.
+  #told(d: ContactDeletionInfo): VNode {
+    if (d.plugins.length === 0) return h("span", { class: "muted" }, "No plugin could hold this contact's data.");
+    return h("ul", {}, d.plugins.map((p) => h("li", { class: p.status === "confirmed" ? "ok" : "attention" }, h("code", {}, one(p.plugin)), ` ${STATUS_WORDS[p.status] ?? p.status}`)));
   }
 
   // Issue #189: an Owner checks an address against the do-not-contact list

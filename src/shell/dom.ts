@@ -21,7 +21,6 @@ export function toDom(node: VNode, doc: DocLike): Node {
   if (node.kind === "text") return doc.createTextNode(node.text);
   if (node.tag === "iframe") return previewFrameDom(node.attrs, doc);
   if (node.tag === "os-card") return cardDom(node, doc);
-  if (node.tag === "os-part") return partDom(node, doc);
   const el = doc.createElement(node.tag);
   for (const [name, value] of Object.entries(node.attrs)) {
     if ((name === "href" || name === "src") && !safeUrl(value)) continue;
@@ -132,15 +131,6 @@ function cardDom(node: VElement, doc: DocLike): Node {
   if (host) return host;
   const box = doc.createElement("div");
   box.setAttribute("class", "slot-card-fallback");
-  for (const child of node.children) box.appendChild(toDom(child, doc));
-  return box;
-}
-
-function partDom(node: VElement, doc: DocLike): Node {
-  const content = cardContent(node);
-  const host = content ? cardHost(content, () => {}, doc as Document, true) : null;
-  if (host) return host;
-  const box = doc.createElement("div");
   for (const child of node.children) box.appendChild(toDom(child, doc));
   return box;
 }

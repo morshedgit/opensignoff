@@ -7,7 +7,7 @@ import type { KernelClient, SendingLimits, SendingSettingName, SendingSwitchName
 import { errorBox, errorMessages, Folds } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type SendingOptions = {
@@ -92,11 +92,18 @@ export class SendingView {
   #changes(limits: SendingLimits): VNode {
     const label = new Map<string, string>(FIELDS.map((f) => [f.name, f.label]));
     const rows = limits.changes ?? [];
+    const what = (c: (typeof rows)[number]) =>
+      SWITCH_LABEL.has(c.setting)
+        ? `${SWITCH_LABEL.get(c.setting)} turned ${c.to === 1 ? "on" : "off"}`
+        : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
+        ? `${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`}`
+        : `${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")}`;
+    const who = (c: (typeof rows)[number]) => (c.byName !== null ? reveal(c.byName, { newlines: false }) : c.by);
     return h(
       "section",
       { id: "sending-changes" },
       rows.length
-        ? h(
+        ? lines("sending", "history", rows.map((c) => ({ title: what(c), text: ["By ", who(c)], when: h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)) })), h(
             "ul",
             {},
             rows.map((c) =>
@@ -104,15 +111,11 @@ export class SendingView {
                 "li",
                 {},
                 h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)),
-                SWITCH_LABEL.has(c.setting)
-                  ? `: ${SWITCH_LABEL.get(c.setting)} turned ${c.to === 1 ? "on" : "off"} by `
-                  : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
-                  ? `: ${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`} by `
-                  : `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
-                c.byName !== null ? reveal(c.byName, { newlines: false }) : c.by,
+                `: ${what(c)} by `,
+                who(c),
               ),
             ),
-          )
+          ))
         : h("p", { class: "muted" }, "Nobody has changed anything yet."),
     );
   }

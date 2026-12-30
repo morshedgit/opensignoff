@@ -13,10 +13,9 @@ import type { KernelClient, ShellApprovalSummary, WorkspaceUser } from "./client
 import { errorBox, errorMessage, statNote } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import type { HomeCardDef } from "./nav.ts";
-import { h, type VNode } from "./vdom.ts";
-import { screen } from "./arrange.ts";
+import { h, type VElement, type VNode } from "./vdom.ts";
+import { lines, screen, type Line } from "./arrange.ts";
 import { askTitle } from "./ask.ts";
-import type { PieceItem } from "../../contract/v0/screens.ts";
 import { reveal } from "./visible.ts";
 
 // `cardTimeoutMs` is for tests.
@@ -36,7 +35,12 @@ export const homeTabs = (on: "today" | "activity"): VNode =>
   );
 
 // A card, and the line a component of the design kit may draw of it.
-type Drawn = { node: VNode; item?: PieceItem };
+type Drawn = { node: VElement; item?: Line };
+// One that failed says so only in the app's own drawing.
+const cards = (all: readonly Drawn[]): VNode => {
+  const grid = h("div", { class: "card-grid" }, all.map((p) => p.node));
+  return all.every((p) => p.item) ? lines("home", "plugins", all.map((p) => p.item!), grid) : grid;
+};
 
 export class HomeView {
   readonly #o: HomeViewOptions;
@@ -45,16 +49,14 @@ export class HomeView {
     this.#o = o;
   }
 
-  async render(_me: WorkspaceUser, cards: readonly HomeCardDef[]): Promise<VNode> {
-    const [waiting, sends, failures, plugin] = await Promise.all([this.#waiting(), this.#sends(), this.#failures(), Promise.all(cards.map((c) => this.#pluginCard(c)))]);
+  async render(_me: WorkspaceUser, defs: readonly HomeCardDef[]): Promise<VNode> {
+    const [waiting, sends, failures, plugin] = await Promise.all([this.#waiting(), this.#sends(), this.#failures(), Promise.all(defs.map((c) => this.#pluginCard(c)))]);
     return screen(
       "home",
       { class: "home" },
-      { title: h("h1", {}, "Home"), tabs: homeTabs("today"), waiting, sends: sends.node, failures, plugins: plugin.length ? h("div", { class: "card-grid" }, plugin.map((p) => p.node)) : null },
+      { title: h("h1", {}, "Home"), tabs: homeTabs("today"), waiting, sends: sends.node, failures, plugins: plugin.length ? cards(plugin) : null },
       {
         build: (p) => [p.title, p.tabs, h("div", { class: "card-grid" }, p.waiting, p.sends, p.failures, plugin.map((x) => x.node))],
-        // One that failed says so only in the app's own drawing.
-        items: { ...(sends.item ? { sends: [sends.item] } : {}), ...(plugin.every((p) => p.item) ? { plugins: plugin.map((p) => p.item!) } : {}) },
       },
     );
   }
@@ -71,7 +73,9 @@ export class HomeView {
       // full card; nothing is decided from here.
       const rows = pending.slice(0, WAITING_SHOWN).flatMap((a) => {
         try {
-          return [h("li", {}, h("a", { class: "qrow", href: typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : "#/approvals" }, h("strong", {}, askTitle(a)), typeof a.createdAt === "string" ? h("small", { class: "muted" }, "Requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))) : null))];
+          const href = typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : "#/approvals";
+          const asked = typeof a.createdAt === "string" ? h("time", { datetime: a.createdAt }, fmt(a.createdAt)) : null;
+          return [{ line: { title: askTitle(a), when: asked, tone: "wait", href } as Line, node: h("li", {}, h("a", { class: "qrow", href }, h("strong", {}, askTitle(a)), asked ? h("small", { class: "muted" }, "Requested ", asked) : null)) }];
         } catch {
           return [];
         }
@@ -86,7 +90,7 @@ export class HomeView {
           h("p", { class: "stat-value" }, String(waiting)),
           h("a", { href: "#/approvals" }, waiting ? "Open the approval inbox" : "Nothing waits"),
         ),
-        rows.length ? h("ul", { class: "queue", id: "home-waiting-list" }, rows) : null,
+        rows.length ? lines("home", "waiting", rows.map((r) => r.line), h("ul", { class: "queue", id: "home-waiting-list" }, rows.map((r) => r.node))) : null,
       );
     } catch (err) {
       return h("div", { class: "home-wait" }, h("div", { class: "card", id: "home-waiting" }, errorBox("Could not load the approvals.", [errorMessage(err)])));
@@ -98,7 +102,7 @@ export class HomeView {
       const limits = await this.#o.client.getSendingLimits();
       const daily = limits.settings.dailyMessages;
       const said = `${formatValue(limits.sentToday, "number", this.#o.format)} of ${formatValue(daily, "number", this.#o.format)}`;
-      return { item: { title: "Messages sent today", text: said }, node: h(
+      return { node: lines("home", "sends", [{ title: "Messages sent today", text: said, href: "#/settings/sending" }], h(
         "div",
         { class: "card stat", id: "home-sends" },
         h("small", { class: "muted" }, "Messages sent today"),
@@ -107,7 +111,7 @@ export class HomeView {
         // inline styles to set a width with).
         h("span", { class: `meter m${daily > 0 ? Math.max(0, Math.min(20, Math.round((limits.sentToday / daily) * 20))) : 0}`, "aria-hidden": "true" }),
         h("a", { href: "#/settings/sending" }, "Sending limits"),
-      ) };
+      )) };
     } catch (err) {
       return { node: h("div", { class: "card", id: "home-sends" }, errorBox("Could not load the sending limits.", [errorMessage(err)])) };
     }
@@ -123,11 +127,11 @@ export class HomeView {
         h("small", { class: "muted" }, "Approved, but failed"),
         h("p", { class: "stat-value" }, String(failed.length)),
         failed.length
-          ? h(
+          ? lines("home", "failures", failed.slice(0, FAILURES_SHOWN).map((a) => ({ title: askTitle(a), text: reveal(failureView(a)!.reason, { newlines: false }), tone: "bad", href: typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : null })), h(
               "ul",
               { class: "approval-list" },
               failed.slice(0, FAILURES_SHOWN).map((a) => h("li", {}, askTitle(a), " ", h("small", { class: "muted" }, reveal(failureView(a)!.reason, { newlines: false })))),
-            )
+            ))
           : h("p", { class: "muted" }, "No approved send has failed."),
         h("a", { href: "#/approvals/all" }, "All approvals"),
       );

@@ -711,7 +711,7 @@ export type AppearanceInfo = {
   kit?: { plugin: string; displayName: string; version: string; app?: boolean } | null;
   kits?: readonly { name: string; displayName: string }[];
   // The kit's components the active layout draws pieces with.
-  components?: { parts: Record<string, CardNode[]>; css: string } | null;
+  components?: { parts: Record<string, CardNode[]> } | null;
 };
 // `approval.sender` (issue #258): the field that holds an approvable item's
 // sender address; the edit form offers the identities the user may use.

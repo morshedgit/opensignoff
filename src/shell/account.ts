@@ -16,7 +16,7 @@
 // is never an attribute of the page, and the note about the copy never
 // repeats it.
 import { KernelApiError, type Invite, type KernelClient, type McpTokenInfo, type Role, type WorkspaceUser } from "./client.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import type { Copy, CopyOutcome } from "./clipboard.ts";
 import { errorBox, errorMessages, Folds, timeNode } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -71,6 +71,8 @@ function newPasswordProblems(password: string, again: string): string[] {
   if (password !== again) return ["The two passwords are not the same."];
   return [];
 }
+
+const appMay = (t: McpTokenInfo): string => `${t.mayBuild === false ? "Daily work only" : "Daily work, and building plugins"}${t.mayApprove ? ". It may approve for you" : ""}.`;
 
 export class AccountViews {
   readonly #o: AccountOptions;
@@ -337,13 +339,22 @@ export class AccountViews {
       return h("section", {}, h("h1", {}, "Team"), errorBox("Could not load the team.", errorMessages(err)));
     }
     const inviteState = this.#forms.get("invite-user");
+    const controls = (u: (typeof users)[number]): Child[] => [
+      u.disabled ? this.#enableControl(u) : null,
+      u.disabled || u.active
+        ? null
+        : hOn("form", { id: `reinvite-${u.id}` }, { submit: () => this.reissue(u) }, h("button", { type: "submit" }, "New invite code")),
+      // The kernel refuses disabling yourself; the button is only hidden here.
+      u.disabled || u.id === me.id ? null : this.#disableControl(u),
+    ];
+    const state = (u: (typeof users)[number]) => (u.disabled ? "Disabled" : u.active ? "Active" : "Invited, has not set a password yet");
     return screen("team", { class: "account" }, {
       title: h("h1", {}, "Team"),
       _invite: this.#shownInvite ? this.#inviteCard(this.#shownInvite) : null,
       _team: statusBox(this.#forms.get("team"), "Could not make a new invite code."),
       _disable: statusBox(this.#forms.get("disable"), "Could not disable the user."),
       _enable: statusBox(this.#forms.get("enable"), "Could not enable the user."),
-      people: h(
+      people: lines("team", "people", users.map((u) => ({ title: `${u.name}${u.id === me.id ? " (you)" : ""}`, text: `${u.email}, ${ROLE_LABEL[u.role] ?? u.role}. ${state(u)}`, tone: u.disabled ? "bad" : u.active ? "good" : "wait", id: `user-${u.id}`, actions: controls(u) })), h(
         "table",
         { class: "table card", id: "users" },
         h("thead", {}, h("tr", {}, ["Name", "Email", "Role", "Status", ""].map((c) => h("th", { scope: "col" }, c)))),
@@ -357,21 +368,12 @@ export class AccountViews {
               h("td", {}, u.name, u.id === me.id ? " (you)" : ""),
               h("td", {}, u.email),
               h("td", {}, ROLE_LABEL[u.role] ?? u.role),
-              h("td", {}, u.disabled ? "Disabled" : u.active ? "Active" : "Invited, has not set a password yet"),
-              h(
-                "td",
-                {},
-                u.disabled ? this.#enableControl(u) : null,
-                u.disabled || u.active
-                  ? null
-                  : hOn("form", { id: `reinvite-${u.id}` }, { submit: () => this.reissue(u) }, h("button", { type: "submit" }, "New invite code")),
-                // The kernel refuses disabling yourself; the button is only hidden here.
-                u.disabled || u.id === me.id ? null : this.#disableControl(u),
-              ),
+              h("td", {}, state(u)),
+              h("td", {}, controls(u)),
             ),
           ),
         ),
-      ),
+      )),
       invite: [h("h2", {}, "Invite someone"),
       h(
         "p",
@@ -546,33 +548,44 @@ export class AccountViews {
         ],
         { button: true, open: newState !== undefined },
       ),
-      apps: live.length ? h("ul", { class: "app-list", id: "tokens" }, live.map((t) => this.#appItem(t, who(t.userId), when))) : h("p", { class: "muted" }, "No app is connected yet."),
-      ended: ended.length ? this.#folds.node("tokens-ended", ended.length === 1 ? "1 app you disconnected" : `${ended.length} apps you disconnected`, h("ul", {}, ended.map((t) => h("li", { id: `token-${t.id}` }, t.label, h("small", { class: "muted" }, " ", who(t.userId), ", disconnected ", when(t.revokedAt)))))) : null,
+      apps: live.length ? lines("ai-apps", "apps", live.map((t) => ({ title: t.label, text: this.#appSaid(t, who(t.userId), when), tone: "good", id: `token-${t.id}`, actions: this.#appChange(t, when) })), h("ul", { class: "app-list", id: "tokens" }, live.map((t) => this.#appItem(t, who(t.userId), when)))) : h("p", { class: "muted" }, "No app is connected yet."),
+      ended: ended.length ? this.#folds.node("tokens-ended", ended.length === 1 ? "1 app you disconnected" : `${ended.length} apps you disconnected`, lines("ai-apps", "ended", ended.map((t) => ({ title: t.label, text: who(t.userId), when: when(t.revokedAt), id: `token-${t.id}` })), h("ul", {}, ended.map((t) => h("li", { id: `token-${t.id}` }, t.label, h("small", { class: "muted" }, " ", who(t.userId), ", disconnected ", when(t.revokedAt))))))) : null,
     });
   }
 
   // One app: what it is, when it was last here and what it may do. What an
   // Owner changes about it is folded.
   #appItem(t: McpTokenInfo, who: string, when: (v: string | null) => Child): VNode {
-    const may = `${t.mayBuild === false ? "Daily work only" : "Daily work, and building plugins"}${t.mayApprove ? ". It may approve for you" : ""}`;
     return h(
       "li",
       { id: `token-${t.id}`, class: "card step" },
       h("strong", {}, t.label),
-      h("p", { class: "muted" }, "As ", who, t.lastUsedAt ? [", last used ", when(t.lastUsedAt)] : ", never used", "."),
-      h("p", {}, may, "."),
-      this.#folds.node(
-        `app-change-${t.id}`,
-        "Change or disconnect",
-        [
-          h("p", {}, t.mayBuild === false ? "It is not shown the tools that build plugins." : "You approve every plugin it builds."),
-          hOn("button", { type: "button", id: `build-switch-${t.id}` }, { click: () => this.setMayBuild(t, t.mayBuild === false) }, t.mayBuild === false ? "Allow building" : "Daily work only"),
-          t.clientId ? null : [h("p", { class: t.mayApprove ? "warn" : "muted" }, MAY_APPROVE_HINT), hOn("button", { type: "button", id: `approve-switch-${t.id}` }, { click: () => this.setMayApprove(t, !t.mayApprove) }, t.mayApprove ? "Stop it approving" : "Let it approve for me")],
-          h("p", { class: "muted small" }, t.clientId ? "Signed in " : "Token made ", when(t.createdAt), "."),
-          this.#revokeControl(t),
-        ],
-        { open: this.#confirmRevoke === t.id },
-      ),
+      h("p", { class: "muted" }, this.#appUsed(t, who, when)),
+      h("p", {}, appMay(t)),
+      this.#appChange(t, when),
+    );
+  }
+
+  #appUsed(t: McpTokenInfo, who: string, when: (v: string | null) => Child): Child[] {
+    return ["As ", who, t.lastUsedAt ? [", last used ", when(t.lastUsedAt)] : ", never used", "."];
+  }
+
+  #appSaid(t: McpTokenInfo, who: string, when: (v: string | null) => Child): Child[] {
+    return [this.#appUsed(t, who, when), " ", appMay(t)];
+  }
+
+  #appChange(t: McpTokenInfo, when: (v: string | null) => Child): VNode {
+    return this.#folds.node(
+      `app-change-${t.id}`,
+      "Change or disconnect",
+      [
+        h("p", {}, t.mayBuild === false ? "It is not shown the tools that build plugins." : "You approve every plugin it builds."),
+        hOn("button", { type: "button", id: `build-switch-${t.id}` }, { click: () => this.setMayBuild(t, t.mayBuild === false) }, t.mayBuild === false ? "Allow building" : "Daily work only"),
+        t.clientId ? null : [h("p", { class: t.mayApprove ? "warn" : "muted" }, MAY_APPROVE_HINT), hOn("button", { type: "button", id: `approve-switch-${t.id}` }, { click: () => this.setMayApprove(t, !t.mayApprove) }, t.mayApprove ? "Stop it approving" : "Let it approve for me")],
+        h("p", { class: "muted small" }, t.clientId ? "Signed in " : "Token made ", when(t.createdAt), "."),
+        this.#revokeControl(t),
+      ],
+      { open: this.#confirmRevoke === t.id },
     );
   }
 

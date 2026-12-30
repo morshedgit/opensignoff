@@ -7,7 +7,7 @@
 // This module has no DOM dependency, so `node --test` can render a whole page
 // and inspect the tree.
 
-import type { PieceItem } from "../../contract/v0/screens.ts";
+import type { Line } from "./arrange.ts";
 import type { CardContent, CardNode } from "./client.ts";
 
 export type FormValues = Record<string, string | boolean>;
@@ -43,7 +43,9 @@ export type VElement = {
   readonly card?: CardContent;
   // Only on a screen of the app (arrange.ts): its pieces, which an active
   // layout may arrange. Never drawn from here.
-  readonly screen?: { readonly id: string; readonly pieces: Readonly<Record<string, Child>>; readonly items?: Readonly<Record<string, readonly PieceItem[]>> };
+  readonly screen?: { readonly id: string; readonly pieces: Readonly<Record<string, Child>>};
+  // A list on it, and its lines, which a component of the kit may draw.
+  readonly lines?: { readonly screen: string; readonly piece: string; readonly items: readonly Line[] };
 };
 
 export type VText = { readonly kind: "text"; readonly text: string };
@@ -172,14 +174,8 @@ export function pluginCard(content: CardContent, open: string, fallback: readonl
   if (!open.startsWith("#/store/")) throw new Error("shell: a card opens a thing of the store");
   return { kind: "el", tag: "os-card", attrs: { href: open }, on: {}, children: flatten(fallback), card: content };
 }
-// A piece of an app screen drawn with a component of the design kit
-// (arrange.ts): the app's own words in the kit's template, in a shadow root
-// like a plugin's card. `fallback`: the app's own drawing of the piece.
-export function partCard(nodes: readonly CardNode[], css: string, fallback: Child): VElement {
-  return { kind: "el", tag: "os-part", attrs: {}, on: {}, children: flatten([fallback]), card: { nodes, css } };
-}
 export function cardContent(node: VElement): CardContent | undefined {
-  return node.tag === "os-card" || node.tag === "os-part" ? node.card : undefined;
+  return node.tag === "os-card" ? node.card : undefined;
 }
 
 // href and src: only http(s) URLs and same-origin absolute paths. Anything

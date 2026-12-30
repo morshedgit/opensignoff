@@ -17,7 +17,7 @@ import type { EmailSettings, KernelClient, SenderIdentity, WorkspaceUser } from 
 import { errorBox, errorMessages, Folds } from "./common.ts";
 import type { FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
-import { screen } from "./arrange.ts";
+import { lines, screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type BusinessOptions = {
@@ -143,7 +143,7 @@ export class BusinessView {
       head,
       h("p", { class: "muted" }, "Another address a campaign may come from, such as sales@ or news@."),
       others.length
-        ? h(
+        ? lines("business", "senders", others.map((s) => ({ title: reveal(s.name ?? s.address, { newlines: false }), text: [s.name === null ? null : [reveal(s.address, { newlines: false }), ". "], s.replyTo ? ["Replies to ", reveal(s.replyTo, { newlines: false }), ". "] : null, s.users ? `Only for ${s.users.map(email).join(", ")}` : "For everyone"] })), h(
             "ul",
             { id: "senders-list" },
             others.map((s) =>
@@ -155,7 +155,7 @@ export class BusinessView {
                 s.users ? `, only for ${s.users.map(email).join(", ")}` : ", for everyone",
               ),
             ),
-          )
+          ))
         : null,
       this.#folds.node(
         "sender-add",

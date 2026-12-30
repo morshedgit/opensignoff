@@ -23,7 +23,7 @@ export const reviewSchema = {
         type: "object",
         required: ["principle", "concern", "reason"],
         additionalProperties: false,
-        properties: { principle: { type: "integer", minimum: 1, maximum: 10 }, guideline: { type: "integer", minimum: 1, maximum: 18, description: "For a design: the guideline of change-the-design it breaks." }, concern: text(400), reason: text(400) },
+        properties: { principle: { type: "integer", minimum: 1 }, guideline: { type: "integer", minimum: 1, description: "For a design: the guideline of change-the-design it breaks." }, concern: text(400), reason: text(400) },
       },
     },
   },

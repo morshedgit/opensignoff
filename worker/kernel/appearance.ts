@@ -181,6 +181,15 @@ export function kitErrors(files: Record<string, string>): BundleError[] {
   return out;
 }
 
+// A part's html, held to a card's rules. {{tone}} stands in a class, which a
+// card's rules would refuse as it is written.
+const TONE = "kit-tone-goes-here";
+function partCard(html: string): ReturnType<typeof sanitizeCard> {
+  const card = sanitizeCard(typeof html === "string" ? html.replaceAll("{{tone}}", TONE) : html);
+  if (!card.ok) return card;
+  return { ...card, html: card.html.replaceAll(TONE, "{{tone}}"), nodes: JSON.parse(JSON.stringify(card.nodes).replaceAll(TONE, "{{tone}}")) };
+}
+
 // parts.json: [{ name, title, use?, html }], each html held to a card's rules.
 const MAX_PARTS = 60;
 export function readParts(text: string): { parts: KitPart[]; problems: string[] } {
@@ -200,7 +209,7 @@ export function readParts(text: string): { parts: KitPart[]; problems: string[] 
       problems.push(`part ${i + 1} needs a name such as kit-card, a title and, if it has one, a short use`);
       continue;
     }
-    const card = sanitizeCard(p.html);
+    const card = partCard(p.html);
     if (!card.ok) problems.push(`${p.name}: ${card.problems[0].message}`);
     else if (card.css) problems.push(`${p.name}: its styles belong in ${KIT_FILE}`);
     else if (p.for !== undefined && p.for !== "items") problems.push(`${p.name}: for is "items", or left out`);
@@ -214,10 +223,9 @@ export function readParts(text: string): { parts: KitPart[]; problems: string[] 
 }
 
 // The components of the kit an arrangement draws pieces with (layout.screens,
-// `as`), as checked templates, and the kit's stylesheet; null when it uses
-// none. One the kit does not have is left out: the app then draws the piece
+// `as`), as checked templates; null when it uses none. One the kit does not have is left out: the app then draws the piece
 // its own way.
-export async function layoutParts(env: KernelEnv, a: Appearance): Promise<{ parts: Record<string, TemplateNode[]>; css: string } | null> {
+export async function layoutParts(env: KernelEnv, a: Appearance): Promise<{ parts: Record<string, TemplateNode[]> } | null> {
   const names = new Set<string>();
   const walk = (blocks: readonly Block[]): void =>
     (Array.isArray(blocks) ? blocks : []).forEach((b) => {
@@ -233,10 +241,10 @@ export async function layoutParts(env: KernelEnv, a: Appearance): Promise<{ part
   const parts: Record<string, TemplateNode[]> = {};
   for (const n of names) {
     const p = all.find((x) => x.name === n && x.for === "items");
-    const card = p ? sanitizeCard(p.html) : null;
+    const card = p ? partCard(p.html) : null;
     if (card?.ok) parts[n] = card.nodes;
   }
-  return { parts, css: a.kit?.app ? await kitCss(env, a) : (appKit()[KIT_FILE] ?? "") };
+  return { parts };
 }
 
 // What the sign-in pages are arranged by. They are drawn before anyone is
@@ -271,7 +279,7 @@ export async function kitSample(env: KernelEnv, a: Appearance): Promise<string> 
   const vars = (mode: "light" | "dark") => Object.entries({ "--os-tracking-heading": "-0.025em", ...themeVars(theme, mode) }).map(([k, v]) => `${k}: ${v};`).join(" ");
   const href = googleFontsHref(theme);
   const row = (p: KitPart) => {
-    const filled = p.for ? sanitizeCard(p.html) : null;
+    const filled = p.for ? partCard(p.html) : null;
     const shown = filled?.ok ? nodesHtml(fillItems(filled.nodes, SAMPLE_ITEMS)) : p.html;
     const html = (mode: string) => `<div class="os-side os-${mode}">${shown}</div>`;
     return `<section class="os-part" id="${esc(p.name)}"><h2>${esc(p.title)} <code>${esc(p.name)}</code></h2>${p.use ? `<p>${esc(p.use)}</p>` : ""}<div class="os-pair">${html("light")}${html("dark")}</div></section>`;
