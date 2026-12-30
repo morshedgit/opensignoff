@@ -370,9 +370,8 @@ export class ApprovalInbox {
     const direct = requester !== null && isCore(a);
     const id = a.approvalId;
     const fold: Fold = (key, line, ...content) => this.#panel(`${key}-${id}`, line, ...content);
-    // Issue #260: the lead (what, to whom, from whom, the samples or the
-    // document, every warning, the buttons) is always shown; the rest is in
-    // panels that start closed. Approving never needs a panel opened.
+    // The question, what is new or risky (ask.ts), what goes out and the
+    // buttons; the rest is under Details. Approving never needs it opened.
     // Issue #350: an item that hands out links to files has the same parts.
     const email =
       a.payload?.kind === "email_item"
@@ -463,7 +462,7 @@ export class ApprovalInbox {
             email?.warnings,
             h("div", { class: "panels" }, email?.panels, pluginPanel, technical),
           ),
-        }, { tag: "div" }),
+        }, { tag: "div", of: id }),
       ),
     );
   }
@@ -609,7 +608,7 @@ export class ApprovalInbox {
     const comment = typeof values.comment === "string" ? values.comment : "";
     const shown = this.#shown.get(approvalId);
     if (!DECISIONS.has(decision)) {
-      this.#errors.set(approvalId, { message: "Choose Approve, Request changes or Reject.", comment });
+      this.#errors.set(approvalId, { message: "Choose Approve, Ask for changes or Reject.", comment });
     } else if (decision === "approve" && (this.#noApprove.has(approvalId) || !shown)) {
       this.#errors.set(approvalId, { message: this.#contract ?? "This item cannot be shown in full, so it cannot be approved here.", comment });
     } else if (decision === "request_changes" && comment.trim() === "") {

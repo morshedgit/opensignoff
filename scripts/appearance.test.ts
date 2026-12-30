@@ -9,6 +9,7 @@ import { after, before, describe, test } from "node:test";
 import { validateBundle, type Bundle } from "../contract/v0/validate.ts";
 import { AA, AREA_ICONS, contrast, DEFAULT_THEME, DENSITIES, googleFontsHref, LIST_VIEWS, NUMBER_STYLES, OPTIONAL_COLORS, PRIMARY_BUTTONS, softTint, THEME_COLORS, THEME_MODES, themeCss, themeProblems, themeVars, trackingEm, SHADOW_LEVELS, SPACE_STEPS, TYPE_STEPS, type ThemeDecl } from "../contract/v0/theme.ts";
 import { appStylesheet } from "../worker/kernel/appearance.ts";
+import { readCatalog } from "./catalog.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { startKernel, type Started } from "./harness.ts";
 import { api, type Session } from "./kit.ts";
@@ -343,5 +344,18 @@ describe("the rest of the skin (issue #277)", () => {
     assert.deepEqual(theme.density.enum, [...DENSITIES]);
     assert.deepEqual(theme.numbers.enum, [...NUMBER_STYLES]);
     for (const mode of ["light", "dark"]) assert.deepEqual(Object.keys(theme.colors.properties[mode].properties), [...THEME_COLORS, ...OPTIONAL_COLORS]);
+  });
+});
+
+describe("the app's own design kit", () => {
+  test("as the catalog has it, it adds nothing to the app's screens; edited, it does", async () => {
+    const kit = readCatalog().find((c) => c.name === "design-kit")!.bundle;
+    await install(kit);
+    assert.doesNotMatch(await css(), /@layer kit/);
+    const m = JSON.parse(kit["manifest.json"]);
+    const up = await k.post("/test/plugins/design-kit/upgrade", { bundle: { ...kit, "manifest.json": JSON.stringify({ ...m, version: "9.0.0" }), "kit.css": `${kit["kit.css"]}\n.kit-box{border-width:9px}` } });
+    assert.equal(up.status, 202, JSON.stringify(up.body));
+    assert.equal((await k.post(`/test/approvals/${up.body.ticket.approvalId}/approve`, { userId: owner.user.id })).status, 200);
+    assert.match(await css(), /@layer kit \{[\s\S]*border-width:9px/);
   });
 });

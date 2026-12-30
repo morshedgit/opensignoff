@@ -164,11 +164,11 @@ export async function kitCss(env: KernelEnv, a: Appearance): Promise<string> {
 }
 // What the active kit adds to the app's own screens: its own rules alone,
 // since the app's parts are there already. "" for a kit for plugins only, and
-// for the app's own kit.
+// for the app's own kit as this release has it.
 export async function appKitCss(env: KernelEnv, a: Appearance): Promise<string> {
-  if (!a.kit?.app || a.kit.plugin === "design-kit") return "";
+  if (!a.kit?.app) return "";
   const own = (await plugins(env, a.kit.plugin).kitFiles())?.css;
-  return typeof own === "string" && kitCssProblems(own).length === 0 ? own : "";
+  return typeof own === "string" && own !== appKit()[KIT_FILE] && kitCssProblems(own).length === 0 ? own : "";
 }
 
 // Why a kit's stylesheet is refused, when its install or update is asked for.
@@ -314,7 +314,7 @@ export function themeSample(theme: ThemeDecl): string {
 <h3>Approvals waiting</h3>
 <p>Text on a card. <span class="muted">Muted text.</span> <a href="#x">A link</a></p>
 <p><span class="danger">Something failed.</span> <span class="success">Approved.</span> <span class="badge">Waiting</span></p>
-<p><span class="button">Approve</span> <span class="button ghost">Request changes</span></p>
+<p><span class="button">Approve</span> <span class="button ghost">Ask for changes</span></p>
 </div>
 </section>`;
   };

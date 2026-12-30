@@ -16,10 +16,11 @@ export type Look = { readonly screens?: ScreensDecl; readonly parts?: Readonly<R
 // A screen: `pieces` in the app's own order. A name starting with "_" is a
 // message (what a save said, a problem): it is always shown, first. `build`
 // says how the app itself lays the pieces out, when not one after another.
-export function screen(id: keyof typeof SCREENS & string, attrs: Attrs, pieces: Pieces, o: { build?: (p: Pieces) => Child; tag?: string } = {}): VElement {
+// `of`: whose it is, where a page holds more than one of the same screen.
+export function screen(id: keyof typeof SCREENS & string, attrs: Attrs, pieces: Pieces, o: { build?: (p: Pieces) => Child; tag?: string; of?: string } = {}): VElement {
   const known = SCREENS[id].pieces;
   for (const name of Object.keys(pieces)) if (!name.startsWith("_") && !Object.hasOwn(known, name)) throw new Error(`shell: ${name} is not a piece of the screen ${id}`);
-  return { ...h(o.tag ?? "section", attrs, o.build ? o.build(pieces) : Object.values(pieces)), screen: { id, pieces } };
+  return { ...h(o.tag ?? "section", attrs, o.build ? o.build(pieces) : Object.values(pieces)), screen: { id, pieces, ...(o.of ? { of: o.of } : {}) } };
 }
 
 // One line of a list, as a component of the kit may draw it. `href`: what it
@@ -116,7 +117,7 @@ const classes = (attrs: readonly (readonly [string, string])[]) => (attrs.find((
 const element = (tag: string, attrs: Attrs, children: Child[]): VElement => ({ ...h("div", {}, children), tag, attrs: attrs as Record<string, string> });
 
 function arranged(node: VElement, a: Arrangement, look: Look): VElement {
-  const { id, pieces } = node.screen!;
+  const { id, pieces, of = "" } = node.screen!;
   const known = SCREENS[id].pieces;
   const placed = new Set<string>();
   const piece = (name: string): VNode | null => {
@@ -136,7 +137,7 @@ function arranged(node: VElement, a: Arrangement, look: Look): VElement {
     const words = (s: string) => reveal(s, { newlines: false });
     if ("fold" in b)
       // Open while something in it waits for the person, or as they left it.
-      return hOn("details", { class: "fold", id: `fold-${id}-${key.replace(/\W+/g, "-")}`, open: waits(inside) || look.folds?.get(`${id}${key}`) === true }, { toggle: (o) => void look.folds?.set(`${id}${key}`, o) }, h("summary", {}, words(b.fold)), inside);
+      return hOn("details", { class: "fold", id: `fold-${id}-${of}${key.replace(/\W+/g, "-")}`, open: waits(inside) || look.folds?.get(`${id}/${of}${key}`) === true }, { toggle: (o) => void look.folds?.set(`${id}/${of}${key}`, o) }, h("summary", {}, words(b.fold)), inside);
     return h("div", { class: "card" }, b.card ? h("h2", {}, words(b.card)) : null, inside);
   };
   const first = a.blocks[0] === "title" ? piece("title") : null;

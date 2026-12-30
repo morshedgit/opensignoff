@@ -8,7 +8,7 @@
 // and inspect the tree.
 
 import type { Line } from "./arrange.ts";
-import type { CardContent, CardNode } from "./client.ts";
+import type { CardContent } from "./client.ts";
 
 export type FormValues = Record<string, string | boolean>;
 // Issue #262: the file chosen in each file input that has one, by name.
@@ -43,7 +43,7 @@ export type VElement = {
   readonly card?: CardContent;
   // Only on a screen of the app (arrange.ts): its pieces, which an active
   // layout may arrange. Never drawn from here.
-  readonly screen?: { readonly id: string; readonly pieces: Readonly<Record<string, Child>>};
+  readonly screen?: { readonly id: string; readonly of?: string; readonly pieces: Readonly<Record<string, Child>>};
   // A list on it, and its lines, which a component of the kit may draw.
   readonly lines?: { readonly screen: string; readonly piece: string; readonly items: readonly Line[] };
 };

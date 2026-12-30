@@ -261,6 +261,9 @@ async function pictures() {
       const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (over > 1) wrong.push(`${over}px wider than the window`);
       file = join(shots, `${String(i + 1).padStart(2, "0")}-${s.replace(/^#\//, "").replace(/[^a-z0-9.]+/gi, "-").replace(/-[0-9a-f-]{30,}$/, "-one") || "home"}-${look}.png`);
+      // The page scrolls inside its column: make the window as tall as that.
+      const more = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll("body *")].filter((e) => e.clientHeight > 300 && e.querySelector("h1") && /auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => e.scrollHeight - e.clientHeight)));
+      if (more > 0) await page.setViewportSize({ width, height: 800 + Math.min(more, 6000) });
       await page.screenshot({ path: file, fullPage: true });
     } finally {
       await page.close().catch(() => undefined);

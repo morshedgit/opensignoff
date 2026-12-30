@@ -169,6 +169,9 @@ describe("sign-in through a provider, in the Worker", () => {
     assert.equal(replay.headers.get("location"), "/#/sign-in/refused");
     const none = await k.request("GET", "/api/signin/example/callback?code=c&state=s");
     assert.equal(none.headers.get("location"), "/#/sign-in/refused");
+    // Opened without a design (/?plain), it comes back without one.
+    const plain = await k.request("GET", "/api/signin/example/callback?code=c&state=s", { headers: { cookie: "os_plain=1" } });
+    assert.equal(plain.headers.get("location"), "/?plain#/sign-in/refused");
     // From another site, only a top-level navigation reaches the callback:
     // a fetch, an image or a frame is refused like any other /api request.
     for (const mode of ["cors", "no-cors", "nested-navigate"]) {

@@ -24,7 +24,7 @@ import type { ChannelConsent, ConsentRecorder, ContactConsent, ContactFieldsInpu
 import { errorBox, errorMessages } from "./common.ts";
 import { CONTACT_INPUTS, contactInputs, fieldValue, typedContact } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
-import { textContent, h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
 import { lines, screen } from "./arrange.ts";
 import { pluginLabel } from "./names.ts";
 import type { DialogHost } from "./dialog.ts";

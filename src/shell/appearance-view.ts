@@ -178,7 +178,6 @@ function sampleSrc(theme: ThemeDecl): string {
   return `/api/theme/sample?t=${btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
-// The install and upgrade card's part for a bundle's look (issue #259).
 // The app without any plugin's look (app.ts).
 const PLAIN_HREF = "/?plain#/settings/appearance";
 const WAY_BACK = "If it ever hides something you need, open the app with /?plain at the end of its address.";
@@ -187,6 +186,7 @@ function headings(blocks: readonly Block[]): string[] {
   return blocks.flatMap((b) => (typeof b === "string" || "piece" in b ? [] : "columns" in b ? b.columns.flatMap(headings) : [..."fold" in b ? [b.fold] : b.card ? [b.card] : [], ...headings(b.blocks)]));
 }
 
+// The install and upgrade card's part for a bundle's look (issue #259).
 // `first`: a first install, which makes the theme and layout active; an
 // upgrade or a rollback changes the values of whichever is active, nothing more.
 export function bundleAppearance(m: Manifest | undefined, warnings: readonly BundleWarning[], first = true): VNode[] {
@@ -245,7 +245,7 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-kit" },
         h("h3", {}, m.kit === "app" ? "Design kit: how the app's parts look" : "Design kit: how plugins draw their parts"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} ${m.kit === "app" ? `It styles every screen, approvals and sign-in included, and can change anything about how they look. ${WAY_BACK}` : "It styles the cards and previews of every plugin that uses its parts, never the app's own screens."} The emails and pages you approve here stay as they are.`),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} ${m.kit === "app" ? `It styles every screen, approvals and sign-in included, and can change anything about how they look. ${m.name === "design-kit" ? "As the catalog has it, it is the look the app's screens have already, so only what plugins draw changes. " : ""}${WAY_BACK}` : "It styles the cards and previews of every plugin that uses its parts, never the app's own screens."} The emails and pages you approve here stay as they are.`),
       ),
     );
   const l = m?.layout;

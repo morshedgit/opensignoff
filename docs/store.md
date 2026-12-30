@@ -217,7 +217,7 @@ The audience field holds a list of contact ids or a contact search (`{ "tags": [
 
 An approval has no expiry: it stays active until it is withdrawn, the item changes, or the plugin loses the kind, its `approval` or `gate.send`.
 
-Approve, Reject and Request changes work as for any ticket; Owners and Marketers decide. The pending cap counts it like any send request.
+Approve, Reject and Ask for changes work as for any ticket; Owners and Marketers decide. The pending cap counts it like any send request.
 
 **Send.** `GATE.send({ under, to, subject, html, text, purpose?, from? })`, one call per person. The kernel refuses (the call throws) unless:
 

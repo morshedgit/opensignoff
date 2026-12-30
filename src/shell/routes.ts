@@ -342,10 +342,10 @@ export type ShellOptions = {
   // Issue #259: the menu areas the person closed in this browser, and what
   // to do after the Owner chooses another theme (the browser asks for the
   // stylesheet again).
-  // The app without a layout or a design kit (app.ts, ?plain).
-  plain?: boolean;
   areas?: AreaStore;
   themeChanged?: () => void;
+  // The app without a layout or a design kit (app.ts, ?plain).
+  plain?: boolean;
   // Issue #277: light or dark, the person's choice in this browser.
   mode?: ModeStore;
   // Issue #280: a Mac's keyboard, so hints name ⌘ rather than Ctrl.
@@ -557,7 +557,6 @@ export class Shell {
     this.#signin?.reset();
   }
 
-  // The sign-in form with a button per sign-in provider (issue #375).
   // How the active layout arranges the app's screens (arrange.ts), and the
   // folds it made that the person opened or closed.
   readonly #layoutFolds = new Map<string, boolean>();

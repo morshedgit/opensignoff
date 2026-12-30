@@ -367,7 +367,7 @@ route("GET", "/signin/:id/callback", "public", async (c) => {
   const headers = new Headers({ "cache-control": "no-store" });
   headers.append("set-cookie", clearedFlowCookie());
   const go = (to: string) => {
-    headers.set("location", `/#/${to}`);
+    headers.set("location", `/${isPlain(c.req.header("cookie")) ? "?plain" : ""}#/${to}`);
     return new Response(null, { status: 303, headers });
   };
   const toProfile = end.purpose === "link";

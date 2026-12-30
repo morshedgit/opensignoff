@@ -608,7 +608,7 @@ export function validateBundle(files: Bundle): BundleReport {
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui as Ui, manifest as Manifest, add);
   }
 
-  // A design kit is kit.css and the manifest's kit: true, both or neither.
+  // A design kit is kit.css and the manifest's kit, both or neither.
   if (manifestOk && ((manifest as Manifest).kit !== undefined) !== (typeof files[KIT_FILE] === "string")) add("manifest.kit", "manifest.json", "/kit", `a design kit is kit in manifest.json and a ${KIT_FILE} file, both or neither`);
   if (files[KIT_PARTS_FILE] !== undefined && typeof files[KIT_FILE] !== "string") add("manifest.kit", KIT_PARTS_FILE, "", `${KIT_PARTS_FILE} belongs to a design kit, beside its ${KIT_FILE}`);
   checkMigrations(files, add);

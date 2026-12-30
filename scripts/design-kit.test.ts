@@ -274,3 +274,18 @@ test("a component may colour a line by its state, and a review may name any guid
   // The guidelines are a document: a new one needs no change here.
   assert.doesNotMatch(JSON.stringify(reviewSchema), /"maximum"/);
 });
+
+test("the catalog's own kit says it changes what plugins draw; an edited one, every screen", () => {
+  const next = files({ name: "design-kit", kit: "app" }, { "kit.css": ".kit-a{color:red}" });
+  assert.match(said({ kind: "plugin_install", next, catalog: { name: "design-kit" } }), /what plugins draw/);
+  assert.match(said({ kind: "plugin_install", next }), /every screen looks/);
+});
+
+test("a fold a layout makes is one approval's own", () => {
+  const folds = new Map<string, boolean>();
+  const look = { screens: { approval: { blocks: ["ask", { fold: "More", blocks: ["details"] }] } } as ScreensDecl, folds };
+  const draw = (of: string) => findAll(arrange(screen("approval", {}, { ask: h("p", {}, "ASK"), details: h("p", {}, "D") }, { of }), look), (e) => e.tag === "details")[0];
+  assert.notEqual(draw("a").attrs.id, draw("b").attrs.id);
+  void draw("a").on.toggle!(true as never);
+  assert.deepEqual([draw("a").attrs.open, draw("b").attrs.open], ["", undefined]);
+});

@@ -246,7 +246,10 @@ function askPlugin(p: PluginPayload): Ask {
     if (google.length && was(google) !== was(before?.theme?.fonts?.google)) add(`Load fonts from Google for everyone who opens the app: ${names(google)}`);
   }
   const css = (b: Record<string, unknown> | null) => was([b?.["kit.css"], b?.["parts.json"]]);
-  if (m?.kit && (m.kit !== before?.kit || css(upgrade ? p.installed : null) !== css(p.next))) add(m.kit === "app" ? "Change how every screen looks, approvals and sign-in included" : "Change how what plugins draw looks");
+  if (m?.kit && (m.kit !== before?.kit || css(upgrade ? p.installed : null) !== css(p.next))) {
+    // The app's screens have the catalog's own kit already.
+    add(m.kit === "app" && !(m.name === "design-kit" && isObj(p.catalog)) ? "Change how every screen looks, approvals and sign-in included" : "Change how what plugins draw looks");
+  }
   if (m?.layout && was(m.layout) !== was(before?.layout)) {
     if (m.layout.screens) add(screensOf(m.layout.screens));
     if (m.layout.sections || m.layout.home || m.layout.lists) add("Rearrange the menu, the cards on Home or how lists are shown");

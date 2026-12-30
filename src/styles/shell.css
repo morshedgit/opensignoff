@@ -36,9 +36,7 @@
   --os-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --os-font-heading: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --os-font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
-  /* The kernel's own fonts, which no theme sets (not --os-*): the sign-off
-     card, its decision and Settings, Appearance stay readable whatever a
-     theme names (issue #259 review). */
+  /* The kernel's own font for code and marks, which no theme sets. */
   --kernel-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   --os-size-xs: 0.8rem;
   --os-size-sm: 0.87rem;
