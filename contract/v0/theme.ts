@@ -3,13 +3,13 @@
 // A theme is design values only: colours for light and dark, font
 // families, a type scale, a spacing scale, a corner radius, shadow levels
 // and a logo. Every value has a type the checks below hold it to (a colour
-// is an opaque hex colour, a length a px or rem length within bounds), so a
-// theme can change how the app looks but cannot hide or move anything. The
-// app applies the active theme as `--os-*` CSS custom properties, in its own
+// is an opaque hex colour, a length px or rem), since it goes into the
+// app's CSS. The app applies the active theme as `--os-*` CSS custom properties, in its own
 // pages and in every plugin View frame. One table drives the validator, the
 // kernel's stylesheet, the frames and the app's defaults.
 //
 // Pure: the validator, the kernel and the app all load it.
+import type { ScreensDecl } from "./screens.ts";
 
 export const THEME_COLORS = ["background", "surface", "text", "muted", "accent", "danger", "success", "border"] as const;
 export type ThemeColor = (typeof THEME_COLORS)[number];
@@ -17,8 +17,7 @@ export const TYPE_STEPS = ["xs", "sm", "base", "lg", "xl", "xxl"] as const;
 export const SPACE_STEPS = ["xs", "sm", "md", "lg", "xl"] as const;
 export const SHADOW_LEVELS = ["sm", "md", "lg"] as const;
 
-// Issue #277, optional in each mode: the waiting colour (checked for AA like
-// the text colours), the content panel's colour and the stronger border of
+// Issue #277, optional in each mode: the waiting colour, the content panel's colour and the stronger border of
 // inputs and buttons.
 export const OPTIONAL_COLORS = ["warning", "canvas", "borderStrong"] as const;
 export type OptionalColor = (typeof OPTIONAL_COLORS)[number];
@@ -27,8 +26,6 @@ export type ThemeMode = (typeof THEME_MODES)[number];
 export const PRIMARY_BUTTONS = ["accent", "ink"] as const;
 export const DENSITIES = ["comfortable", "compact"] as const;
 export const NUMBER_STYLES = ["proportional", "tabular"] as const;
-// Letter-spacing, in em.
-export const TRACKING_BOUND = 0.05;
 
 export type ThemePalette = Record<ThemeColor, string> & Partial<Record<OptionalColor, string>>;
 export type ThemeDecl = {
@@ -91,14 +88,12 @@ export const DEFAULT_THEME = {
   shadows: { sm: "0 1px 2px #2814320f", md: "0 1px 2px #2814320f, 0 6px 18px #2814320d", lg: "0 2px 4px #28143214, 0 12px 32px #28143214" },
 } as const;
 
-// Lengths: px or rem, bounded per use, so a type size cannot shrink text
-// out of sight and a radius or spacing cannot push things off screen.
+// Lengths: px or rem.
 const LENGTH = /^(\d{1,3}(?:\.\d{1,3})?)(px|rem)$/;
 const toPx = (v: string): number | null => {
   const m = LENGTH.exec(v);
   return m ? Number(m[1]) * (m[2] === "rem" ? 16 : 1) : null;
 };
-export const BOUNDS = { type: [10, 64], space: [0, 48], radius: [0, 32] } as const;
 const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 // A font stack: family names, quoted or bare, separated by commas.
 const FONT_FAMILY = /^(?:"[A-Za-z0-9 -]{1,60}"|'[A-Za-z0-9 -]{1,60}'|-?[A-Za-z][A-Za-z0-9 -]{0,59})$/;
@@ -111,14 +106,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const fontStackProblem = (stack: string): string | null => {
   const parts = stack.split(",").map((p) => p.trim());
   if (stack.length > 200 || parts.length > 12 || parts.some((p) => !FONT_FAMILY.test(p))) return "a font stack is up to 12 family names separated by commas (letters, digits, spaces and hyphens; quote names with spaces)";
-  const unreadable = parts.find((p) => UNREADABLE_FONT.test(p.replace(/^["']|["']$/g, "")));
-  if (unreadable) return `${unreadable} shows symbols or blanks instead of letters`;
   return null;
 };
-
-// Fonts that draw symbols, bars or blocks in place of letters: text set in
-// them cannot be read, so a theme may not name them (issue #259 review).
-export const UNREADABLE_FONT = /^(?:wingdings|webdings|symbol\b|flow\b|redacted|libre barcode)/i;
 
 // WCAG 2 contrast.
 const rgb = (hex: string): [number, number, number] => {
@@ -139,14 +128,11 @@ export function contrast(a: string, b: string): number {
 }
 // WCAG AA for normal text.
 export const AA = 4.5;
-// The colours the app sets text in, each checked on the background and on
-// a surface (cards), in both modes.
-export const TEXT_COLORS: readonly ThemeColor[] = ["text", "muted", "accent", "danger", "success"];
-
-export type ThemeProblem = { code: "manifest.theme" | "manifest.theme-contrast"; path: string; message: string };
+export type ThemeProblem = { code: "manifest.theme"; path: string; message: string };
 
 // Every problem with a theme that passed the manifest schema (its shape):
-// bounds, font names and contrast. Empty when it may be used.
+// each value is of its type, since they go into the app's CSS. Whether it
+// reads well is guidance (docs/playbooks/change-the-design.md).
 export function themeProblems(t: ThemeDecl): ThemeProblem[] {
   const out: ThemeProblem[] = [];
   const bad = (path: string, message: string) => out.push({ code: "manifest.theme", path: `/theme${path}`, message });
@@ -164,75 +150,39 @@ export function themeProblems(t: ThemeDecl): ThemeProblem[] {
   oneOf("/buttons/primary", t.buttons?.primary, PRIMARY_BUTTONS);
   oneOf("/density", t.density, DENSITIES);
   oneOf("/numbers", t.numbers, NUMBER_STYLES);
-  for (const [k, v] of Object.entries(t.tracking ?? {})) if (trackingEm(v) === null) bad(`/tracking/${k}`, `letter-spacing in em, from -${TRACKING_BOUND}em to ${TRACKING_BOUND}em`);
+  for (const [k, v] of Object.entries(t.tracking ?? {})) if (trackingEm(v) === null) bad(`/tracking/${k}`, "letter-spacing in em, such as -0.02em");
   for (const [k, v] of Object.entries(t.fonts ?? {})) {
     if (k === "google") {
       for (const [i, f] of (v as string[]).entries()) {
         if (!GOOGLE_FAMILY.test(f)) bad(`/fonts/google/${i}`, "a Google Fonts family name, such as Inter or Playfair Display");
-        else if (UNREADABLE_FONT.test(f)) bad(`/fonts/google/${i}`, `${f} shows symbols or blanks instead of letters`);
       }
     } else {
       const p = fontStackProblem(v as string);
       if (p) bad(`/fonts/${k}`, p);
     }
   }
-  const length = (path: string, v: string, [min, max]: readonly [number, number]) => {
-    const px = toPx(v);
-    if (px === null || px < min || px > max) bad(path, `a length in px or rem from ${min}px to ${max}px`);
+  const length = (path: string, v: string) => {
+    if (toPx(v) === null) bad(path, "a length in px or rem");
   };
-  for (const [k, v] of Object.entries(t.type ?? {})) length(`/type/${k}`, v, BOUNDS.type);
-  for (const [k, v] of Object.entries(t.space ?? {})) length(`/space/${k}`, v, BOUNDS.space);
-  if (t.radius !== undefined) length("/radius", t.radius, BOUNDS.radius);
-  if (t.radiusSmall !== undefined) length("/radiusSmall", t.radiusSmall, BOUNDS.radius);
+  for (const [k, v] of Object.entries(t.type ?? {})) length(`/type/${k}`, v);
+  for (const [k, v] of Object.entries(t.space ?? {})) length(`/space/${k}`, v);
+  if (t.radius !== undefined) length("/radius", t.radius);
+  if (t.radiusSmall !== undefined) length("/radiusSmall", t.radiusSmall);
   for (const [k, v] of Object.entries(t.shadows ?? {})) {
     const layers = v.split(",").map((l) => l.trim());
     if (layers.length > 3 || layers.some((l) => !SHADOW_LAYER.test(l))) bad(`/shadows/${k}`, 'a shadow is up to 3 layers of "x y blur [spread] #colour", in px');
   }
   if (t.logo !== undefined && !UUID.test(t.logo)) bad("/logo", "the logo is the id of an uploaded image");
-  if (out.length) return out;
-  for (const mode of ["light", "dark"] as const) {
-    const p = t.colors[mode];
-    // Light is dark text on a light page and dark the reverse: the browser's
-    // own controls and scrollbars follow the mode, not the theme.
-    const lighter = luminance(p.background) > luminance(p.text);
-    if (lighter !== (mode === "light")) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/background`, message: mode === "light" ? "in light mode the background must be lighter than the text" : "in dark mode the background must be darker than the text" });
-    // Page text sits on the canvas too, when a theme sets one (issue #277),
-    // and the waiting colour is text on each of them.
-    const grounds = ["background", "surface", ...(p.canvas !== undefined ? (["canvas"] as const) : [])] as const;
-    const colors = [...TEXT_COLORS, ...(p.warning !== undefined ? (["warning"] as const) : [])];
-    for (const on of grounds) {
-      for (const c of colors) {
-        const ratio = contrast(p[c]!, p[on]!);
-        if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: `/theme/colors/${mode}/${c}`, message: `${c} on ${on} in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
-      }
-    }
-    // An ink button is the text colour with the background colour on it.
-    // The text on background is checked above; on hover the fill moves
-    // INK_HOVER of the way toward the background (shell.css), which is the
-    // pair with the least contrast, so that is the one checked here.
-    if (t.buttons?.primary === "ink") {
-      const ratio = contrast(p.background, inkHover(p.text, p.background));
-      if (ratio < AA) out.push({ code: "manifest.theme-contrast", path: "/theme/buttons/primary", message: `an ink button's label (background on the hovered text colour) in ${mode} mode has a contrast of ${ratio.toFixed(2)}:1; WCAG AA needs at least ${AA}:1` });
-    }
-  }
   return out;
 }
 
-// A tracking value ("-0.02em") as a number of em within the bound, or null.
+// A tracking value ("-0.02em") as a number of em, or null.
 const TRACKING = /^(-?)(\d(?:\.\d{1,3})?)em$/;
 export function trackingEm(v: unknown): number | null {
   const m = typeof v === "string" ? TRACKING.exec(v) : null;
   if (!m) return null;
   const n = Number(m[2]) * (m[1] ? -1 : 1);
-  return Math.abs(n) <= TRACKING_BOUND ? n : null;
-}
-
-// How far a primary button's fill moves toward --primary-mix on hover
-// (shell.css `button.primary:hover`, color-mix 86%): for an ink button,
-// toward the background.
-export const INK_HOVER = 0.14;
-export function inkHover(text: string, background: string): string {
-  return mix(text, background, 1 - INK_HOVER);
+  return n;
 }
 
 // Mixes two colours, `w` of the first: for the tints the app derives.
@@ -253,6 +203,10 @@ const full = (hex: string) => `#${rgb(hex).map((v) => v.toString(16).padStart(2,
 
 // The custom properties of one mode, the derived ones included: text on the
 // accent (black or white, whichever reads better) and the soft tints.
+export const OWN_TINTS = {
+  light: { "--os-fill": "#eae5ef", "--os-accent-soft": "#f3e3f0", "--os-success-soft": "#f3e3f0", "--os-danger-soft": "#fbe9e6", "--os-warning": "#7a4a00", "--os-warning-soft": "#faefd6" },
+  dark: { "--os-fill": "#2a232f", "--os-accent-soft": "#3a1f36", "--os-success-soft": "#3a1f36", "--os-danger-soft": "#3a1d1a", "--os-warning": "#edbb5a", "--os-warning-soft": "#33290f" },
+} as const;
 export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<string, string> {
   const d = DEFAULT_THEME;
   const p: ThemePalette = (t ?? d).colors[mode];
@@ -261,7 +215,7 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   vars["--os-on-accent"] = contrast(p.accent, "#ffffff") >= contrast(p.accent, "#000000") ? "#ffffff" : "#000000";
   // Each tint is the colour mixed into the surface, then made fainter until
   // the text set on it (the body text and the colour itself) reaches AA. At
-  // no mix it is the surface, where the theme's check already holds.
+  // no mix it is the surface.
   vars["--os-accent-soft"] = softTint(p.accent, p.surface, mode === "light" ? 0.14 : 0.22, [p.text, p.accent]);
   vars["--os-fill"] = softTint(p.border, p.background, 0.5, [p.text, p.muted]);
   vars["--os-danger-soft"] = softTint(p.danger, p.surface, 0.12, [p.text, p.danger]);
@@ -286,6 +240,14 @@ export function themeVars(t: ThemeDecl | null, mode: "light" | "dark"): Record<s
   }
   if (t?.numbers) vars["--os-numbers"] = t.numbers === "tabular" ? "tabular-nums" : "normal";
   if (t?.radiusSmall) vars["--os-radius-small"] = t.radiusSmall;
+  // What a design kit needs always set: the corners of a button or an input
+  // and of a tag (a status), and the border of an input or a button.
+  vars["--os-radius-field"] = t?.radiusSmall ?? "calc(var(--os-radius) * 0.65)";
+  vars["--os-radius-tag"] = t?.radiusSmall ?? "calc(var(--os-radius) * 0.43)";
+  vars["--os-border-field"] = t?.colors[mode].borderStrong ? vars["--os-border-strong"] : vars["--os-border"];
+  // Without a theme, the tints are the app's own (shell.css), so what a
+  // plugin draws and the Components page match the app's screens.
+  if (!t) Object.assign(vars, OWN_TINTS[mode]);
   const fonts = { ...d.fonts, ...(t?.fonts ?? {}) };
   vars["--os-font"] = fonts.body;
   vars["--os-font-heading"] = t?.fonts?.heading ?? t?.fonts?.body ?? d.fonts.heading;
@@ -362,6 +324,8 @@ export type LayoutDecl = {
   sections?: { name: string; icon?: AreaIcon }[];
   home?: string[];
   lists?: { kind: string; view: ListView }[];
+  // How the app's own screens are arranged (screens.ts).
+  screens?: ScreensDecl;
 };
 
 // The icon of an area: the layout's, else the suggested area's, else the

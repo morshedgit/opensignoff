@@ -16,6 +16,7 @@
 // is never an attribute of the page, and the note about the copy never
 // repeats it.
 import { KernelApiError, type Invite, type KernelClient, type McpTokenInfo, type Role, type WorkspaceUser } from "./client.ts";
+import { lines, screen } from "./arrange.ts";
 import type { Copy, CopyOutcome } from "./clipboard.ts";
 import { errorBox, errorMessages, Folds, timeNode } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
@@ -70,6 +71,8 @@ function newPasswordProblems(password: string, again: string): string[] {
   if (password !== again) return ["The two passwords are not the same."];
   return [];
 }
+
+const appMay = (t: McpTokenInfo): string => `${t.mayBuild === false ? "Daily work only" : "Daily work, and building plugins"}${t.mayApprove ? ". It may approve for you" : ""}.`;
 
 export class AccountViews {
   readonly #o: AccountOptions;
@@ -142,28 +145,34 @@ export class AccountViews {
   signIn(note?: string, go?: string, o: { providers?: VNode | null; passwords?: boolean; problem?: string } = {}): VNode {
     const state = this.#forms.get("sign-in");
     const passwords = o.passwords ?? true;
-    return h(
-      "section",
-      { class: "account" },
-      h("h1", {}, "Sign in"),
-      note ? h("p", { class: "muted" }, note) : null,
-      o.problem ? h("div", { class: "notice error", role: "alert", id: "signin-problem" }, o.problem) : null,
-      statusBox(state, "Could not sign in."),
-      o.providers ?? null,
-      passwords
+    return screen("sign-in", { class: "account" }, {
+      title: h("h1", {}, "Sign in"),
+      note: note ? h("p", { class: "muted" }, note) : null,
+      _problem: o.problem ? h("div", { class: "notice error", role: "alert", id: "signin-problem" }, o.problem) : null,
+      _status: statusBox(state, "Could not sign in."),
+      providers: o.providers ?? null,
+      password: passwords
         ? hOn(
             "form",
-            { class: "form card", id: "form-sign-in" },
+            { class: "form", id: "form-sign-in" },
             { submit: (v) => this.submitSignIn(v, go) },
             field("sign-in", "email", "Email", { type: "email", autocomplete: "username", required: true, value: state?.keep?.email }),
             field("sign-in", "password", "Password", { type: "password", autocomplete: "current-password", required: true }),
             h("button", { type: "submit", class: "primary" }, "Sign in"),
           )
         : h("p", { class: "muted", id: "passwords-off" }, "Password sign-in is turned off for this workspace."),
-      h("p", {}, "First time here? ", h("a", { href: "#/setup" }, "Set up the workspace"), "."),
-      h("p", {}, "Have an invite code? ", h("a", { href: "#/invite" }, "Join the workspace"), "."),
-      h("p", {}, "An Owner who cannot sign in? ", h("a", { href: "#/recover" }, "Recover with the setup token"), "."),
-    );
+      links: h(
+        "div",
+        { class: "signin-links" },
+        h("p", {}, "Have an invite code? ", h("a", { href: "#/invite" }, "Join the workspace"), "."),
+        h("p", {}, "First time here? ", h("a", { href: "#/setup" }, "Set up the workspace"), "."),
+        h("p", {}, "An Owner who cannot sign in? ", h("a", { href: "#/recover" }, "Recover with the setup token"), "."),
+      ),
+    }, {
+      // One card in the middle of the page: the other account first, then the
+      // password, with a line between them.
+      build: (p) => h("div", { class: "signin" }, h("div", { class: "card signin-card" }, p.title, p.note, p._problem, p._status, p.providers, p.providers && passwords ? h("p", { class: "signin-or" }, h("span", {}, "or")) : null, p.password), p.links),
+    });
   }
 
   async submitSignIn(v: FormValues, go?: string): Promise<void> {
@@ -187,17 +196,15 @@ export class AccountViews {
 
   setup(): VNode {
     const state = this.#forms.get("setup");
-    return h(
-      "section",
-      { class: "account" },
-      h("h1", {}, "Set up the workspace"),
-      h(
+    return screen("setup", { class: "account" }, {
+      title: h("h1", {}, "Set up the workspace"),
+      intro: h(
         "p",
         { class: "muted" },
         "This creates the first Owner. It works only once, while the workspace has no users. You need the setup token that npm run setup printed when it installed the workspace.",
       ),
-      statusBox(state, "Could not set up the workspace."),
-      hOn(
+      _status: statusBox(state, "Could not set up the workspace."),
+      form: hOn(
         "form",
         { class: "form card", id: "form-setup" },
         { submit: (v) => this.submitSetup(v) },
@@ -208,8 +215,8 @@ export class AccountViews {
         field("setup", "password2", "New password again", { type: "password", autocomplete: "new-password", required: true }),
         h("button", { type: "submit", class: "primary" }, "Create the Owner"),
       ),
-      h("p", {}, "Already set up? ", h("a", { href: "#/sign-in" }, "Sign in"), "."),
-    );
+      links: h("p", {}, "Already set up? ", h("a", { href: "#/sign-in" }, "Sign in"), "."),
+    }, { build: (p) => h("div", { class: "signin" }, Object.values(p)) });
   }
 
   async submitSetup(v: FormValues): Promise<void> {
@@ -242,13 +249,11 @@ export class AccountViews {
     const state = this.#forms.get("accept-invite");
     const passwords = o.passwords ?? true;
     this.#startProvider = o.start;
-    return h(
-      "section",
-      { class: "account" },
-      h("h1", {}, "Join the workspace"),
-      h("p", { class: "muted" }, passwords ? "Paste the invite code the workspace Owner gave you and choose a password. The code works once." : "Paste the invite code the workspace Owner gave you. The code works once."),
-      statusBox(state, "Could not accept the invite."),
-      hOn(
+    return screen("join", { class: "account" }, {
+      title: h("h1", {}, "Join the workspace"),
+      intro: h("p", { class: "muted" }, passwords ? "Paste the invite code the workspace Owner gave you and choose a password. The code works once." : "Paste the invite code the workspace Owner gave you. The code works once."),
+      _status: statusBox(state, "Could not accept the invite."),
+      form: hOn(
         "form",
         { class: "form card", id: "form-accept-invite" },
         { submit: (v) => this.submitAcceptInvite(v) },
@@ -262,8 +267,8 @@ export class AccountViews {
           : null,
         o.providers ?? null,
       ),
-      h("p", {}, "Already joined? ", h("a", { href: "#/sign-in" }, "Sign in"), "."),
-    );
+      links: h("p", {}, "Already joined? ", h("a", { href: "#/sign-in" }, "Sign in"), "."),
+    }, { build: (p) => h("div", { class: "signin" }, Object.values(p)) });
   }
   #startProvider: ((provider: string, token: string) => Promise<void>) | undefined;
 
@@ -334,15 +339,22 @@ export class AccountViews {
       return h("section", {}, h("h1", {}, "Team"), errorBox("Could not load the team.", errorMessages(err)));
     }
     const inviteState = this.#forms.get("invite-user");
-    return h(
-      "section",
-      { class: "account" },
-      h("h1", {}, "Team"),
-      this.#shownInvite ? this.#inviteCard(this.#shownInvite) : null,
-      statusBox(this.#forms.get("team"), "Could not make a new invite code."),
-      statusBox(this.#forms.get("disable"), "Could not disable the user."),
-      statusBox(this.#forms.get("enable"), "Could not enable the user."),
-      h(
+    const controls = (u: (typeof users)[number]): Child[] => [
+      u.disabled ? this.#enableControl(u) : null,
+      u.disabled || u.active
+        ? null
+        : hOn("form", { id: `reinvite-${u.id}` }, { submit: () => this.reissue(u) }, h("button", { type: "submit" }, "New invite code")),
+      // The kernel refuses disabling yourself; the button is only hidden here.
+      u.disabled || u.id === me.id ? null : this.#disableControl(u),
+    ];
+    const state = (u: (typeof users)[number]) => (u.disabled ? "Disabled" : u.active ? "Active" : "Invited, has not set a password yet");
+    return screen("team", { class: "account" }, {
+      title: h("h1", {}, "Team"),
+      _invite: this.#shownInvite ? this.#inviteCard(this.#shownInvite) : null,
+      _team: statusBox(this.#forms.get("team"), "Could not make a new invite code."),
+      _disable: statusBox(this.#forms.get("disable"), "Could not disable the user."),
+      _enable: statusBox(this.#forms.get("enable"), "Could not enable the user."),
+      people: lines("team", "people", users.map((u) => ({ title: `${u.name}${u.id === me.id ? " (you)" : ""}`, text: `${u.email}, ${ROLE_LABEL[u.role] ?? u.role}. ${state(u)}`, tone: u.disabled ? "bad" : u.active ? "good" : "wait", id: `user-${u.id}`, actions: controls(u) })), h(
         "table",
         { class: "table card", id: "users" },
         h("thead", {}, h("tr", {}, ["Name", "Email", "Role", "Status", ""].map((c) => h("th", { scope: "col" }, c)))),
@@ -356,22 +368,13 @@ export class AccountViews {
               h("td", {}, u.name, u.id === me.id ? " (you)" : ""),
               h("td", {}, u.email),
               h("td", {}, ROLE_LABEL[u.role] ?? u.role),
-              h("td", {}, u.disabled ? "Disabled" : u.active ? "Active" : "Invited, has not set a password yet"),
-              h(
-                "td",
-                {},
-                u.disabled ? this.#enableControl(u) : null,
-                u.disabled || u.active
-                  ? null
-                  : hOn("form", { id: `reinvite-${u.id}` }, { submit: () => this.reissue(u) }, h("button", { type: "submit" }, "New invite code")),
-                // The kernel refuses disabling yourself; the button is only hidden here.
-                u.disabled || u.id === me.id ? null : this.#disableControl(u),
-              ),
+              h("td", {}, state(u)),
+              h("td", {}, controls(u)),
             ),
           ),
         ),
-      ),
-      h("h2", {}, "Invite someone"),
+      )),
+      invite: [h("h2", {}, "Invite someone"),
       h(
         "p",
         { class: "muted" },
@@ -395,8 +398,8 @@ export class AccountViews {
           ),
         ),
         h("button", { type: "submit", class: "primary" }, "Create invite code"),
-      ),
-    );
+      )],
+    });
   }
 
   #inviteCard(inv: Invite): VNode {
@@ -527,14 +530,12 @@ export class AccountViews {
     const ended = tokens.filter((t) => t.revokedAt);
     // Each date is a `time` element, so a cell keeps it on one line.
     const when = (v: string | null) => (v ? timeNode(v, "datetime", this.#o.format) : "Never");
-    return h(
-      "section",
-      { class: "account" },
-      h("h1", {}, "AI apps"),
-      h("p", { class: "muted" }, "Apps such as Claude and ChatGPT that work here for you. Whatever they send, publish or install still waits for approval."),
-      this.#shownToken ? this.#tokenCard(this.#shownToken) : null,
-      statusBox(this.#forms.get("tokens"), "Could not change the app."),
-      this.#folds.node(
+    return screen("ai-apps", { class: "account" }, {
+      title: h("h1", {}, "AI apps"),
+      intro: h("p", { class: "muted" }, "Apps such as Claude and ChatGPT that work here for you. Whatever they send, publish or install still waits for approval."),
+      _token: this.#shownToken ? this.#tokenCard(this.#shownToken) : null,
+      _status: statusBox(this.#forms.get("tokens"), "Could not change the app."),
+      connect: this.#folds.node(
         "connect-app",
         "Connect an app",
         [
@@ -547,33 +548,44 @@ export class AccountViews {
         ],
         { button: true, open: newState !== undefined },
       ),
-      live.length ? h("ul", { class: "app-list", id: "tokens" }, live.map((t) => this.#appItem(t, who(t.userId), when))) : h("p", { class: "muted" }, "No app is connected yet."),
-      ended.length ? this.#folds.node("tokens-ended", ended.length === 1 ? "1 app you disconnected" : `${ended.length} apps you disconnected`, h("ul", {}, ended.map((t) => h("li", { id: `token-${t.id}` }, t.label, h("small", { class: "muted" }, " ", who(t.userId), ", disconnected ", when(t.revokedAt)))))) : null,
-    );
+      apps: live.length ? lines("ai-apps", "apps", live.map((t) => ({ title: t.label, text: this.#appSaid(t, who(t.userId), when), tone: "good", id: `token-${t.id}`, actions: this.#appChange(t, when) })), h("ul", { class: "app-list", id: "tokens" }, live.map((t) => this.#appItem(t, who(t.userId), when)))) : h("p", { class: "muted" }, "No app is connected yet."),
+      ended: ended.length ? this.#folds.node("tokens-ended", ended.length === 1 ? "1 app you disconnected" : `${ended.length} apps you disconnected`, lines("ai-apps", "ended", ended.map((t) => ({ title: t.label, text: who(t.userId), when: ["Disconnected ", when(t.revokedAt)], id: `token-${t.id}` })), h("ul", {}, ended.map((t) => h("li", { id: `token-${t.id}` }, t.label, h("small", { class: "muted" }, " ", who(t.userId), ", disconnected ", when(t.revokedAt))))))) : null,
+    });
   }
 
   // One app: what it is, when it was last here and what it may do. What an
   // Owner changes about it is folded.
   #appItem(t: McpTokenInfo, who: string, when: (v: string | null) => Child): VNode {
-    const may = `${t.mayBuild === false ? "Daily work only" : "Daily work, and building plugins"}${t.mayApprove ? ". It may approve for you" : ""}`;
     return h(
       "li",
       { id: `token-${t.id}`, class: "card step" },
       h("strong", {}, t.label),
-      h("p", { class: "muted" }, "As ", who, t.lastUsedAt ? [", last used ", when(t.lastUsedAt)] : ", never used", "."),
-      h("p", {}, may, "."),
-      this.#folds.node(
-        `app-change-${t.id}`,
-        "Change or disconnect",
-        [
-          h("p", {}, t.mayBuild === false ? "It is not shown the tools that build plugins." : "You approve every plugin it builds."),
-          hOn("button", { type: "button", id: `build-switch-${t.id}` }, { click: () => this.setMayBuild(t, t.mayBuild === false) }, t.mayBuild === false ? "Allow building" : "Daily work only"),
-          t.clientId ? null : [h("p", { class: t.mayApprove ? "warn" : "muted" }, MAY_APPROVE_HINT), hOn("button", { type: "button", id: `approve-switch-${t.id}` }, { click: () => this.setMayApprove(t, !t.mayApprove) }, t.mayApprove ? "Stop it approving" : "Let it approve for me")],
-          h("p", { class: "muted small" }, t.clientId ? "Signed in " : "Token made ", when(t.createdAt), "."),
-          this.#revokeControl(t),
-        ],
-        { open: this.#confirmRevoke === t.id },
-      ),
+      h("p", { class: "muted" }, this.#appUsed(t, who, when)),
+      h("p", {}, appMay(t)),
+      this.#appChange(t, when),
+    );
+  }
+
+  #appUsed(t: McpTokenInfo, who: string, when: (v: string | null) => Child): Child[] {
+    return ["As ", who, t.lastUsedAt ? [", last used ", when(t.lastUsedAt)] : ", never used", "."];
+  }
+
+  #appSaid(t: McpTokenInfo, who: string, when: (v: string | null) => Child): Child[] {
+    return [this.#appUsed(t, who, when), " ", appMay(t)];
+  }
+
+  #appChange(t: McpTokenInfo, when: (v: string | null) => Child): VNode {
+    return this.#folds.node(
+      `app-change-${t.id}`,
+      "Change or disconnect",
+      [
+        h("p", {}, t.mayBuild === false ? "It is not shown the tools that build plugins." : "You approve every plugin it builds."),
+        hOn("button", { type: "button", id: `build-switch-${t.id}` }, { click: () => this.setMayBuild(t, t.mayBuild === false) }, t.mayBuild === false ? "Allow building" : "Daily work only"),
+        t.clientId ? null : [h("p", { class: t.mayApprove ? "warn" : "muted" }, MAY_APPROVE_HINT), hOn("button", { type: "button", id: `approve-switch-${t.id}` }, { click: () => this.setMayApprove(t, !t.mayApprove) }, t.mayApprove ? "Stop it approving" : "Let it approve for me")],
+        h("p", { class: "muted small" }, t.clientId ? "Signed in " : "Token made ", when(t.createdAt), "."),
+        this.#revokeControl(t),
+      ],
+      { open: this.#confirmRevoke === t.id },
     );
   }
 

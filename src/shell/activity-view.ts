@@ -15,6 +15,7 @@ import { homeTabs } from "./home-view.ts";
 import type { ActivityInfo, ActivityNotice, ActivitySummary, KernelClient } from "./client.ts";
 import { errorBox, errorMessages } from "./common.ts";
 import { h, hOn, type VNode } from "./vdom.ts";
+import { lines, screen } from "./arrange.ts";
 import { pluginLabel } from "./names.ts";
 import { reveal } from "./visible.ts";
 
@@ -62,14 +63,12 @@ export class ActivityView {
     } catch (err) {
       return h("section", {}, h("h1", {}, "Home"), homeTabs("activity"), errorBox("Could not load the activity.", errorMessages(err)));
     }
-    return h(
-      "section",
-      { class: "activity" },
-      h("h1", {}, "Home"),
-      homeTabs("activity"),
-      h("p", { class: "muted" }, "What is running now and what finished in the last 7 days. It updates by itself."),
-      this.list(r.activity),
-    );
+    return screen("activity", { class: "activity" }, {
+      title: h("h1", {}, "Home"),
+      tabs: homeTabs("activity"),
+      intro: h("p", { class: "muted" }, "What is running now and what finished in the last 7 days. It updates by itself."),
+      list: this.list(r.activity),
+    });
   }
 
   // The list, by its id: a poll puts a new one in its place.
@@ -78,7 +77,7 @@ export class ActivityView {
     return h(
       "div",
       { id: "activity-list" },
-      h(
+      lines("activity", "list", entries.map((e) => ({ title: one(e.title), text: [activityLine(e), e.plugin ? `. Plugin ${pluginLabel(e.plugin) ?? "unknown"}` : null], when: h("time", { datetime: e.startedAt }, when(e.startedAt)), tone: e.state === "failed" ? "bad" : e.state === "done" ? "good" : "wait", href: e.link })), h(
         "table",
         {},
         h("thead", {}, h("tr", {}, h("th", {}, "Started"), h("th", {}, "What"), h("th", {}, "State"), h("th", {}, "Progress"), h("th", {}, ""))),
@@ -97,7 +96,7 @@ export class ActivityView {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }

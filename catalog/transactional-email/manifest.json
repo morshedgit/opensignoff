@@ -2,7 +2,7 @@
   "contractVersion": "0.7",
   "name": "transactional-email",
   "displayName": "Transactional Email",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Emails about one person's own booking, order or account. Email each person their own message (a link, a code or details from their contact or the event) each time a trigger fires, or once to a list you choose, after one approval.",
   "author": {
     "name": "opensignoff catalog",
@@ -217,7 +217,8 @@
         "description": "A transactional email to people you choose, each filled in with their own details, once per person. No marketing consent is needed, so it must not carry promotions.",
         "menu": {
           "section": "Marketing",
-          "order": 31
+          "order": 31,
+          "under": "message"
         },
         "stats": [
           "stat-sent",

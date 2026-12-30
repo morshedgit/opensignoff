@@ -7,6 +7,7 @@ import type { KernelClient, SendingLimits, SendingSettingName, SendingSwitchName
 import { errorBox, errorMessages, Folds } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { lines, screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type SendingOptions = {
@@ -59,27 +60,23 @@ export class SendingView {
     const n = (v: number) => v.toLocaleString("en-US");
     const intro = h("p", { class: "muted", id: "sent-today" }, `Sent today: ${n(limits.sentToday)} of ${n(limits.settings.dailyMessages)}. The day starts at midnight UTC.`);
     if (me.role !== "owner") {
-      return h(
-        "section",
-        { class: "account" },
-        h("h1", {}, "Sending limits"),
-        intro,
-        h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", { id: `limit-${f.name}` }, f.min === 0 && !limits.settings[f.name] ? "Off" : n(limits.settings[f.name] ?? 0))]), SWITCHES.map((s) => [h("dt", {}, s.label), h("dd", { id: s.id }, limits.settings[s.name] ? "On" : "Off")])),
-        h("p", { class: "muted" }, "Only an Owner can change these."),
-      );
+      return screen("sending", { class: "account" }, {
+        title: h("h1", {}, "Sending limits"),
+        today: intro,
+        limits: [h("dl", { class: "meta", id: "sending-limits" }, FIELDS.map((f) => [h("dt", {}, f.label), h("dd", { id: `limit-${f.name}` }, f.min === 0 && !limits.settings[f.name] ? "Off" : n(limits.settings[f.name] ?? 0))]), SWITCHES.map((s) => [h("dt", {}, s.label), h("dd", { id: s.id }, limits.settings[s.name] ? "On" : "Off")])),
+        h("p", { class: "muted" }, "Only an Owner can change these.")],
+      });
     }
     const keep = this.#status?.keep;
     const number = (f: (typeof FIELDS)[number]) =>
       h("div", { class: "field" }, h("label", { for: `f-${f.name}` }, f.label), h("input", { id: `f-${f.name}`, name: f.name, type: "number", min: String(f.min), step: "1", required: true, value: String(keep?.[f.name] ?? limits.settings[f.name]) }), h("small", { class: "muted" }, f.help));
     const onOff = (x: (typeof SWITCHES)[number]) =>
       h("div", { class: "field check" }, h("input", { id: `f-${x.name}`, name: x.name, type: "checkbox", checked: keep ? keep[x.name] === true : limits.settings[x.name] }), h("label", { for: `f-${x.name}` }, x.label), h("small", { class: "muted" }, x.help));
-    return h(
-      "section",
-      { class: "account" },
-      h("h1", {}, "Sending limits"),
-      intro,
-      this.#status ? (this.#status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#status.messages.join(" ")) : errorBox("Could not save.", this.#status.messages)) : null,
-      hOn(
+    return screen("sending", { class: "account" }, {
+      title: h("h1", {}, "Sending limits"),
+      today: intro,
+      _status: this.#status ? (this.#status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, this.#status.messages.join(" ")) : errorBox("Could not save.", this.#status.messages)) : null,
+      limits: hOn(
         "form",
         { class: "form card", id: "form-sending" },
         { submit: (v) => this.save(v) },
@@ -88,18 +85,25 @@ export class SendingView {
         this.#folds.node("sending-more", "More limits", [FIELDS.filter((f) => f.more).map(number), SWITCHES.filter((x) => x.more).map(onOff)], { open: this.#status?.kind === "error" }),
         h("button", { type: "submit", class: "primary" }, "Save"),
       ),
-      this.#folds.node("sending-history", "Who changed what", this.#changes(limits)),
-    );
+      history: this.#folds.node("sending-history", "Who changed what", this.#changes(limits)),
+    });
   }
 
   #changes(limits: SendingLimits): VNode {
     const label = new Map<string, string>(FIELDS.map((f) => [f.name, f.label]));
     const rows = limits.changes ?? [];
+    const what = (c: (typeof rows)[number]) =>
+      SWITCH_LABEL.has(c.setting)
+        ? `${SWITCH_LABEL.get(c.setting)} turned ${c.to === 1 ? "on" : "off"}`
+        : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
+        ? `${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`}`
+        : `${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")}`;
+    const who = (c: (typeof rows)[number]) => (c.byName !== null ? reveal(c.byName, { newlines: false }) : c.by);
     return h(
       "section",
       { id: "sending-changes" },
       rows.length
-        ? h(
+        ? lines("sending", "history", rows.map((c) => ({ title: what(c), text: ["By ", who(c)], when: h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)) })), h(
             "ul",
             {},
             rows.map((c) =>
@@ -107,15 +111,11 @@ export class SendingView {
                 "li",
                 {},
                 h("time", { datetime: c.at }, formatValue(c.at, "datetime", this.#o.format)),
-                SWITCH_LABEL.has(c.setting)
-                  ? `: ${SWITCH_LABEL.get(c.setting)} turned ${c.to === 1 ? "on" : "off"} by `
-                  : c.setting === "perPersonDaily" && (c.to === 0 || c.from === 0)
-                  ? `: ${label.get(c.setting)} ${c.to === 0 ? `turned off (was ${c.from.toLocaleString("en-US")})` : `turned on at ${c.to.toLocaleString("en-US")}`} by `
-                  : `: ${label.get(c.setting) ?? c.setting} ${c.raised ? "raised" : "lowered"} from ${c.from.toLocaleString("en-US")} to ${c.to.toLocaleString("en-US")} by `,
-                c.byName !== null ? reveal(c.byName, { newlines: false }) : c.by,
+                `: ${what(c)} by `,
+                who(c),
               ),
             ),
-          )
+          ))
         : h("p", { class: "muted" }, "Nobody has changed anything yet."),
     );
   }

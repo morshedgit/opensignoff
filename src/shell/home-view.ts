@@ -7,13 +7,15 @@
 //
 // Each card loads on its own: one that fails shows its error and the others
 // still show.
-import { failureView, headlineNode } from "./approvals.ts";
+import { failureView } from "./approvals.ts";
 import { pluginIcon } from "./icon.ts";
 import type { KernelClient, ShellApprovalSummary, WorkspaceUser } from "./client.ts";
-import { errorBox, errorMessage, statNote } from "./common.ts";
+import { errorBox, errorMessage, noted, statNote } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import type { HomeCardDef } from "./nav.ts";
-import { h, type VNode } from "./vdom.ts";
+import { h, type VElement, type VNode } from "./vdom.ts";
+import { lines, screen, type Line } from "./arrange.ts";
+import { askTitle } from "./ask.ts";
 import { reveal } from "./visible.ts";
 
 // `cardTimeoutMs` is for tests.
@@ -32,6 +34,14 @@ export const homeTabs = (on: "today" | "activity"): VNode =>
     ([["today", "Today", "#/"], ["activity", "Activity", "#/activity"]] as const).map(([id, label, href]) => h("a", { href, class: id === on ? "tab active" : "tab", "aria-current": id === on ? "page" : null }, label)),
   );
 
+// A card, and the line a component of the design kit may draw of it.
+type Drawn = { node: VElement; item?: Line };
+// One that failed says so only in the app's own drawing.
+const cards = (all: readonly Drawn[]): VNode => {
+  const grid = h("div", { class: "card-grid" }, all.map((p) => p.node));
+  return all.every((p) => p.item) ? lines("home", "plugins", all.map((p) => p.item!), grid) : grid;
+};
+
 export class HomeView {
   readonly #o: HomeViewOptions;
 
@@ -39,9 +49,16 @@ export class HomeView {
     this.#o = o;
   }
 
-  async render(_me: WorkspaceUser, cards: readonly HomeCardDef[]): Promise<VNode> {
-    const [waiting, sends, failures, plugin] = await Promise.all([this.#waiting(), this.#sends(), this.#failures(), Promise.all(cards.map((c) => this.#pluginCard(c)))]);
-    return h("section", { class: "home" }, h("h1", {}, "Home"), homeTabs("today"), h("div", { class: "card-grid" }, waiting, sends, failures, plugin));
+  async render(_me: WorkspaceUser, defs: readonly HomeCardDef[]): Promise<VNode> {
+    const [waiting, sends, failures, plugin] = await Promise.all([this.#waiting(), this.#sends(), this.#failures(), Promise.all(defs.map((c) => this.#pluginCard(c)))]);
+    return screen(
+      "home",
+      { class: "home" },
+      { title: h("h1", {}, "Home"), tabs: homeTabs("today"), waiting, sends: sends.node, failures, plugins: plugin.length ? cards(plugin) : null },
+      {
+        build: (p) => [p.title, p.tabs, h("div", { class: "card-grid" }, p.waiting, p.sends, p.failures, plugin.map((x) => x.node))],
+      },
+    );
   }
 
   async #waiting(): Promise<VNode> {
@@ -56,7 +73,9 @@ export class HomeView {
       // full card; nothing is decided from here.
       const rows = pending.slice(0, WAITING_SHOWN).flatMap((a) => {
         try {
-          return [h("li", {}, h("a", { class: "qrow", href: typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : "#/approvals" }, h("strong", {}, headlineNode(a)), typeof a.createdAt === "string" ? h("small", { class: "muted" }, "Requested ", h("time", { datetime: a.createdAt }, fmt(a.createdAt))) : null))];
+          const href = typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : "#/approvals";
+          const asked = typeof a.createdAt === "string" ? h("time", { datetime: a.createdAt }, fmt(a.createdAt)) : null;
+          return [{ line: { title: askTitle(a), when: asked, tone: "wait", href } as Line, node: h("li", {}, h("a", { class: "qrow", href }, h("strong", {}, askTitle(a)), asked ? h("small", { class: "muted" }, "Requested ", asked) : null)) }];
         } catch {
           return [];
         }
@@ -71,29 +90,30 @@ export class HomeView {
           h("p", { class: "stat-value" }, String(waiting)),
           h("a", { href: "#/approvals" }, waiting ? "Open the approval inbox" : "Nothing waits"),
         ),
-        rows.length ? h("ul", { class: "queue", id: "home-waiting-list" }, rows) : null,
+        rows.length ? lines("home", "waiting", rows.map((r) => r.line), h("ul", { class: "queue", id: "home-waiting-list" }, rows.map((r) => r.node))) : null,
       );
     } catch (err) {
       return h("div", { class: "home-wait" }, h("div", { class: "card", id: "home-waiting" }, errorBox("Could not load the approvals.", [errorMessage(err)])));
     }
   }
 
-  async #sends(): Promise<VNode> {
+  async #sends(): Promise<Drawn> {
     try {
       const limits = await this.#o.client.getSendingLimits();
       const daily = limits.settings.dailyMessages;
-      return h(
+      const said = `${formatValue(limits.sentToday, "number", this.#o.format)} of ${formatValue(daily, "number", this.#o.format)}`;
+      return { node: lines("home", "sends", [{ title: "Messages sent today", text: said, href: "#/settings/sending" }], h(
         "div",
         { class: "card stat", id: "home-sends" },
         h("small", { class: "muted" }, "Messages sent today"),
-        h("p", { class: "stat-value" }, `${formatValue(limits.sentToday, "number", this.#o.format)} of ${formatValue(daily, "number", this.#o.format)}`),
+        h("p", { class: "stat-value" }, said),
         // The same two numbers as a bar, in twentieths (the stylesheet has no
         // inline styles to set a width with).
         h("span", { class: `meter m${daily > 0 ? Math.max(0, Math.min(20, Math.round((limits.sentToday / daily) * 20))) : 0}`, "aria-hidden": "true" }),
         h("a", { href: "#/settings/sending" }, "Sending limits"),
-      );
+      )) };
     } catch (err) {
-      return h("div", { class: "card", id: "home-sends" }, errorBox("Could not load the sending limits.", [errorMessage(err)]));
+      return { node: h("div", { class: "card", id: "home-sends" }, errorBox("Could not load the sending limits.", [errorMessage(err)])) };
     }
   }
 
@@ -107,11 +127,11 @@ export class HomeView {
         h("small", { class: "muted" }, "Approved, but failed"),
         h("p", { class: "stat-value" }, String(failed.length)),
         failed.length
-          ? h(
+          ? lines("home", "failures", failed.slice(0, FAILURES_SHOWN).map((a) => ({ title: askTitle(a), text: reveal(failureView(a)!.reason, { newlines: false }), tone: "bad", href: typeof a.approvalId === "string" ? `#/approvals/t/${encodeURIComponent(a.approvalId)}` : null })), h(
               "ul",
               { class: "approval-list" },
-              failed.slice(0, FAILURES_SHOWN).map((a) => h("li", {}, headlineNode(a), " ", h("small", { class: "muted" }, reveal(failureView(a)!.reason, { newlines: false })))),
-            )
+              failed.slice(0, FAILURES_SHOWN).map((a) => h("li", {}, askTitle(a), " ", h("small", { class: "muted" }, reveal(failureView(a)!.reason, { newlines: false })))),
+            ))
           : h("p", { class: "muted" }, "No approved send has failed."),
         h("a", { href: "#/approvals/all" }, "All approvals"),
       );
@@ -132,7 +152,7 @@ export class HomeView {
     return got.result;
   }
 
-  async #pluginCard(c: HomeCardDef): Promise<VNode> {
+  async #pluginCard(c: HomeCardDef): Promise<Drawn> {
     const id = `home-card-${c.plugin}-${c.def.id}`;
     const name = reveal(c.pluginName, { newlines: false });
     // The plugin's mark: its icon, named for screen readers and in a tooltip.
@@ -148,9 +168,11 @@ export class HomeView {
       });
       const result = await Promise.race([this.#query(c.plugin, c.def.source), late]).finally(() => clearTimeout(timer));
       const obj = result && typeof result === "object" ? (result as Record<string, unknown>) : {};
-      return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), h("p", { class: "stat-value" }, reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false })), statNote(obj));
+      const label = reveal(c.def.label, { newlines: false });
+      const value = reveal(formatValue(obj[c.def.field], c.def.format, this.#o.format), { newlines: false });
+      return { item: { title: label, text: [value, noted(obj)], picture: mark }, node: card(h("small", { class: "muted" }, label), h("p", { class: "stat-value" }, value), statNote(obj)) };
     } catch (err) {
-      return card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), errorBox("Could not load this card.", [errorMessage(err)]));
+      return { node: card(h("small", { class: "muted" }, reveal(c.def.label, { newlines: false })), errorBox("Could not load this card.", [errorMessage(err)])) };
     }
   }
 }

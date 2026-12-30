@@ -4,6 +4,10 @@
 //   node scripts/sandbox.ts <plugin folder> [--port 4100] [--shots <folder>]
 //   node scripts/sandbox.ts --all [--shots <folder>]     every catalog plugin
 //
+// For a theme, a layout or a design kit it is the whole app that changes, so
+// the catalog is installed too and the pictures are the app's own screens,
+// one contact, an email waiting for approval, the sign-in page and a few plugins'.
+//
 // --shots takes a picture of each of the plugin's screens at a computer's and
 // a phone's width, and one in dark, after every save. It needs Playwright
 // (PLAYWRIGHT names its module when it is not installed here).
@@ -105,6 +109,10 @@ const asClient = httpClient(new URL("/api", k.url).href, (input, init) => {
 }
 say(`core running, signed in, ${NAMES.length} made-up contacts`);
 
+// A plugin that changes the app itself: shown on the whole app.
+const looks = ((m) => Boolean(m.theme || m.layout || m.kit))(manifest(read(folder)));
+const whole = all || looks;
+
 async function put(b: Bundle, upgrade: boolean) {
   const r = await k.post(upgrade ? `/test/plugins/${manifest(b).name}/upgrade` : "/test/plugins/install", { bundle: b });
   if (r.status !== 202) throw new Error(JSON.stringify(r.body));
@@ -165,6 +173,25 @@ async function screensOf(plugin: string): Promise<string[]> {
   return out;
 }
 
+// One contact, and one email that waits for approval.
+async function examplesOf(): Promise<string[]> {
+  const out: string[] = [];
+  const got = await A.get("/contacts?limit=1", people.owner);
+  const id = got.body.contacts?.[0]?.id;
+  if (id) out.push(`#/contacts/${id}`);
+  if (!asked) {
+    const c = ((await asClient.listThings("campaigns.campaign" as never)) as unknown as { things: { id: string }[] }).things.at(-1);
+    if (c) {
+      await A.post("/plugins/campaigns/actions/prepareCampaign", { input: { id: c.id } }, people.owner);
+      const r = await A.post("/plugins/campaigns/actions/askCampaign", { input: { id: c.id } }, people.owner);
+      asked = r.body.result?.approvalId ?? null;
+    }
+  }
+  if (asked) out.push(`#/approvals/t/${asked}`);
+  return out;
+}
+let asked: string | null = null;
+
 async function load() {
   const b = read(folder);
   const report = validateBundle(b);
@@ -185,11 +212,16 @@ async function load() {
   await put(b, installed !== null);
   if (!installed) {
     await examples(folder);
-    if (all) for (const d of readdirSync(catalog).sort()) if (existsSync(join(catalog, d, "manifest.json")) && !(await asClient.listPlugins()).some((p) => p.name === d) && d !== "dark-look") await add(join(catalog, d));
+    if (looks) {
+      // Campaigns first, with what it needs; most others need the same.
+      await needs(read(join(catalog, "campaigns")), new Set([name, "campaigns", "design-kit"]));
+      await add(join(catalog, "campaigns"));
+    }
+    if (whole) for (const d of readdirSync(catalog).sort()) if (existsSync(join(catalog, d, "manifest.json")) && !(await asClient.listPlugins()).some((p) => p.name === d) && d !== "dark-look") await add(join(catalog, d));
   }
   installed = b;
-  const screens: string[] = all ? ["#/", "#/activity", "#/approvals", "#/contacts", "#/contacts/suppressed", "#/media", "#/plugins", "#/settings/appearance", "#/settings/signin"] : [];
-  for (const p of all ? (await asClient.listPlugins()).map((x) => x.name) : [m.name as string]) screens.push(...(await screensOf(p)));
+  const screens: string[] = whole ? ["#/", "#/activity", "#/approvals", "#/contacts", "#/contacts/suppressed", "#/media", "#/plugins", "#/settings/appearance", "#/settings/appearance/components", "#/settings/business", "#/settings/signin", "#/team", "#/sign-in", ...(await examplesOf())] : [];
+  for (const p of all ? (await asClient.listPlugins()).map((x) => x.name) : looks ? ["campaigns", "automations", "templates", m.name as string] : [m.name as string]) screens.push(...(await screensOf(p)));
   state = { ok: true, build, errors: [], screens, pictures: [] };
   say(`build ${build} installed`);
   // The plugin is installed whatever becomes of its pictures.
@@ -214,13 +246,24 @@ async function pictures() {
     const wrong: string[] = [];
     let file = "";
     try {
+      // The sign-in page is for someone who is not signed in.
+      if (s === "#/sign-in") await page.setExtraHTTPHeaders({ "x-test-copy-as": "nobody" });
       page.on("pageerror", (e: Error) => wrong.push(e.message));
       await page.goto(`${here}/${s}`);
       await page.waitForLoadState("networkidle");
+      if (s.startsWith("#/approvals/t/")) {
+        await page.click(".approval-line:not([open]) > summary").catch(() => undefined);
+        await page.mouse.move(0, 0);
+        // The email's frame starts loading once the line is open.
+        await page.waitForTimeout(800);
+      }
       // Too wide for the window: the page itself scrolls sideways.
       const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (over > 1) wrong.push(`${over}px wider than the window`);
       file = join(shots, `${String(i + 1).padStart(2, "0")}-${s.replace(/^#\//, "").replace(/[^a-z0-9.]+/gi, "-").replace(/-[0-9a-f-]{30,}$/, "-one") || "home"}-${look}.png`);
+      // The page scrolls inside its column: make the window as tall as that.
+      const more = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll("body *")].filter((e) => e.clientHeight > 300 && e.querySelector("h1") && /auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => e.scrollHeight - e.clientHeight)));
+      if (more > 0) await page.setViewportSize({ width, height: 800 + Math.min(more, 6000) });
       await page.screenshot({ path: file, fullPage: true });
     } finally {
       await page.close().catch(() => undefined);
@@ -235,7 +278,8 @@ async function pictures() {
   say(`${state.pictures.length} pictures in ${shots}`);
 }
 
-// ---- the proxy: signs every request in. ?as=marketer or ?as=staff changes who.
+// ---- the proxy: signs every request in. ?as=marketer or ?as=staff changes who;
+// ?as=nobody signs out.
 let who = "owner";
 createServer((req, res) => {
   // An aborted request, or a core that is stopping, ends only that request.
@@ -254,14 +298,21 @@ async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (url.pathname === "/sandbox") return void res.end(JSON.stringify({ ...state, as: who }, null, 1));
   if (url.pathname.startsWith("/test")) return void res.writeHead(404).end();
   const as = url.searchParams.get("as");
-  if (as && Object.hasOwn(people, as)) who = as;
+  if (as && (as === "nobody" || Object.hasOwn(people, as))) who = as;
+  const me = req.headers["x-test-copy-as"] === "nobody" ? "nobody" : who;
   const body: Buffer[] = [];
   for await (const c of req) body.push(c as Buffer);
   const h = new Headers();
   for (const [n, v] of Object.entries(req.headers)) if (typeof v === "string" && !["host", "connection", "cookie", "origin", "content-length", "accept-encoding", "referer"].includes(n)) h.set(n, v);
-  h.set("cookie", people[who].cookie);
+  const cookies = [...(me !== "nobody" ? [people[me].cookie] : []), ...(/(?:^|;\s*)os_plain=1/.test(String(req.headers.cookie)) ? ["os_plain=1"] : [])];
+  if (cookies.length) h.set("cookie", cookies.join("; "));
   if (req.method !== "GET") h.set("origin", k.url.origin);
   const r = await fetch(new URL(url.pathname + url.search, k.url), { method: req.method, headers: h, body: body.length ? new Uint8Array(Buffer.concat(body)) : undefined, redirect: "manual" });
+  // Another way to sign in, so its button is in the picture. It leads nowhere.
+  if (me === "nobody" && url.pathname === "/api/signin/providers" && r.ok) {
+    res.writeHead(200, { "content-type": "application/json" });
+    return void res.end(JSON.stringify({ ...(await r.json()), providers: [{ id: "example", label: "GitHub" }] }));
+  }
   const out: Record<string, string> = {};
   r.headers.forEach((v, n) => { if (!["content-encoding", "content-length", "transfer-encoding", "set-cookie", "strict-transport-security"].includes(n)) out[n] = v; });
   res.writeHead(r.status, out);

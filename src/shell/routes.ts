@@ -39,7 +39,7 @@
 // a page reads around itself is reused across routes. A page draws its frame
 // with the counts it last knew and fills in the approvals badge, the
 // running count and the notices as they arrive: no page waits for them.
-import { KernelApiError, type ActivityInfo, type ActivityNotice, type ActivitySummary, type KernelClient, type WorkspaceUser } from "./client.ts";
+import { KernelApiError, type ActivityInfo, type ActivityNotice, type ActivitySummary, type KernelClient, type SigninOptions, type WorkspaceUser } from "./client.ts";
 import { ActivityPoller, ActivityView, noticesRegion, type Timer } from "./activity-view.ts";
 import { AccountViews } from "./account.ts";
 import { PROFILE_NOTES, SIGNIN_NOTES, SigninViews } from "./signin-view.ts";
@@ -65,6 +65,9 @@ import { SendingView } from "./sending-view.ts";
 import { BackupsView } from "./backups-view.ts";
 import { AppearanceView, type ModeStore } from "./appearance-view.ts";
 import type { AreaStore } from "./menu.ts";
+import { topKind } from "./kinds.ts";
+import { arrange, type Look } from "./arrange.ts";
+import type { ScreensDecl } from "../../contract/v0/screens.ts";
 import { findAll, h, textContent, type VElement, type VNode } from "./vdom.ts";
 import { Experiences, type ExperienceHost, type Timers, type ViewMemory } from "./experience.ts";
 import { cachedClient, ClientCache } from "./cache.ts";
@@ -89,6 +92,7 @@ export type Route =
   | { kind: "sending" }
   | { kind: "backups" }
   | { kind: "appearance" }
+  | { kind: "components" }
   | { kind: "signin-settings" }
   | { kind: "profile"; note?: string }
   | { kind: "authorize"; handle: string }
@@ -134,6 +138,7 @@ export function parseHash(hash: string): Route {
   if (parts[0] === "settings" && parts[1] === "sending" && parts.length === 2) return { kind: "sending" };
   if (parts[0] === "settings" && parts[1] === "backups" && parts.length === 2) return { kind: "backups" };
   if (parts[0] === "settings" && parts[1] === "appearance" && parts.length === 2) return { kind: "appearance" };
+  if (parts[0] === "settings" && parts[1] === "appearance" && parts[2] === "components" && parts.length === 3) return { kind: "components" };
   if (parts[0] === "settings" && parts[1] === "signin" && parts.length === 2) return { kind: "signin-settings" };
   if (parts[0] === "sign-in" && parts.length === 2 && Object.hasOwn(SIGNIN_NOTES, parts[1])) return { kind: "sign-in", reason: parts[1] };
   if (parts[0] === "profile" && parts.length === 2 && Object.hasOwn(PROFILE_NOTES, parts[1])) return { kind: "profile", note: parts[1] };
@@ -175,6 +180,8 @@ function hashOf(route: Route): string {
       return "#/settings/backups";
     case "appearance":
       return "#/settings/appearance";
+    case "components":
+      return "#/settings/appearance/components";
     case "signin-settings":
       return "#/settings/signin";
     case "profile":
@@ -232,6 +239,8 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, own: readonly 
     return item ? [...at, item] : at;
   };
   switch (route.kind) {
+    case "components":
+      return [...inArea("#/settings/appearance", "Settings").map((c) => (c.label === "Appearance" ? { ...c, href: "#/settings/appearance" } : c)), { label: "Components" }];
     case "home":
       return [{ label: "Home" }];
     case "approvals":
@@ -272,9 +281,11 @@ export function crumbsOf(route: Route, nav: NavData, page: VNode, own: readonly 
     }
     case "store": {
       const k = nav.kinds.find((x) => x.name === route.thingKind);
-      const area = menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(route.thingKind)));
+      const area = menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(k ? topKind(nav.kinds, k).name : route.thingKind)));
       const list: Crumb = { label: k ? one(k.plural) : "List", href: route.id ? storeHref(route.thingKind) : undefined };
-      return [...(area ? [{ label: one(area.label) }] : []), list, ...(route.id ? tail([{ label: heading() }]) : [])];
+      const top = k && topKind(nav.kinds, k);
+      const above: Crumb[] = top && top !== k ? [{ label: one(top.plural), href: storeHref(top.name) }] : [];
+      return [...(area ? [{ label: one(area.label) }] : []), ...above, list, ...(route.id ? tail([{ label: heading() }]) : [])];
     }
     case "profile":
       return [{ label: "Profile" }];
@@ -333,6 +344,8 @@ export type ShellOptions = {
   // stylesheet again).
   areas?: AreaStore;
   themeChanged?: () => void;
+  // The app without a layout or a design kit (app.ts, ?plain).
+  plain?: boolean;
   // Issue #277: light or dark, the person's choice in this browser.
   mode?: ModeStore;
   // Issue #280: a Mac's keyboard, so hints name ⌘ rather than Ctrl.
@@ -364,6 +377,7 @@ export class Shell {
   readonly #dialog?: DialogHost;
   readonly #after?: After;
   readonly #areas?: AreaStore;
+  readonly #plain: boolean;
   readonly #mode?: ModeStore;
   readonly #themeChanged: () => void;
   readonly #mac: boolean;
@@ -416,14 +430,15 @@ export class Shell {
     // A part of the page that takes the place of the one shown gets its
     // tables framed, as the whole page does.
     const replace = opts.replace;
-    this.#replace = replace ? (node) => replace(frameTables(node)) : undefined;
+    this.#replace = replace ? (node) => replace(frameTables(arrange(node, this.#look()))) : undefined;
     this.#focus = opts.focus;
     const fill = opts.fill;
-    this.#fill = fill ? (node) => fill(frameTables(node)) : undefined;
+    this.#fill = fill ? (node) => fill(frameTables(arrange(node, this.#look()))) : undefined;
     this.#dialog = opts.dialog;
     this.#after = opts.after;
     this.#areas = opts.areas;
     this.#mode = opts.mode;
+    this.#plain = opts.plain ?? false;
     this.#themeChanged = opts.themeChanged ?? (() => {});
     this.#mac = opts.mac ?? false;
     this.#copy = opts.copy;
@@ -484,7 +499,7 @@ export class Shell {
     this.#experiences = new Experiences({ dialog: this.#dialog, client: this.#client, navigate: (hash) => this.#navigate(hash), changed: this.#rerender, memory: this.#viewMemory, timers: this.#experienceTimers, token: this.#experienceToken });
     this.#plugins = new PluginsHome(o);
     this.#home = new HomeView({ client: this.#client, format: this.#format });
-    this.#appearance = new AppearanceView({ client: this.#client, onChange: () => {
+    this.#appearance = new AppearanceView({ plain: this.#plain, client: this.#client, onChange: () => {
       // The menu and Home follow the new layout at once.
       this.#nav = null;
       // Asked for here, so the next read of the menu does not ask again.
@@ -504,7 +519,8 @@ export class Shell {
   // cover image; a kind outside the areas gets a generic one.
   #kindIcon(kind: string): string {
     const nav = this.#nav?.data ?? EMPTY_NAV;
-    return menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(kind)))?.icon ?? "layers";
+    const k = nav.kinds.find((x) => x.name === kind);
+    return menuSections(nav, layoutOf(nav)).find((s) => s.entries.some((e) => e.href === storeHref(k ? topKind(nav.kinds, k).name : kind)))?.icon ?? "layers";
   }
 
   // The Contacts screen, with the part that draws its Suppression list tab.
@@ -541,9 +557,25 @@ export class Shell {
     this.#signin?.reset();
   }
 
-  // The sign-in form with a button per sign-in provider (issue #375).
-  async #signInPage(note?: string, go?: string, reason?: string, next?: string): Promise<VNode> {
+  // How the active layout arranges the app's screens (arrange.ts), and the
+  // folds it made that the person opened or closed.
+  readonly #layoutFolds = new Map<string, boolean>();
+  #foldsOf = "";
+  #look(): Look | null {
+    const a = this.#nav?.data.appearance;
+    return a ? { screens: layoutOf(this.#nav!.data)?.screens, parts: a.components?.parts, folds: this.#layoutFolds } : null;
+  }
+
+  // The same for the pages before sign-in, which ask the kernel for it.
+  #publicScreens: ScreensDecl | null = null;
+  async #publicOptions(): Promise<SigninOptions | null> {
     const options = await this.#signin.options();
+    if (options && !this.#plain) this.#publicScreens = options.screens ?? null;
+    return options;
+  }
+
+  async #signInPage(note?: string, go?: string, reason?: string, next?: string): Promise<VNode> {
+    const options = await this.#publicOptions();
     return this.#account.signIn(note, go, { providers: this.#signin.buttons(options, next), passwords: options?.passwords, problem: reason ? SIGNIN_NOTES[reason] : undefined });
   }
 
@@ -552,10 +584,14 @@ export class Shell {
   async render(route: Route): Promise<VNode> {
     const page = await this.#render(route);
     if (page.kind === "el" && page.attrs.id === "frame") return page;
-    return h("div", { class: "plain" }, h("header", { class: "top" }, h("a", { class: "brand", href: "#/" }, "opensignoff")), h("div", { class: "plain-page" }, page));
+    return h("div", { class: "plain" }, h("header", { class: "top" }, h("a", { class: "brand", href: "#/" }, "opensignoff")), h("div", { class: "plain-page" }, frameTables(arrange(page, { screens: this.#publicScreens ?? undefined }))));
   }
 
   async #render(route: Route): Promise<VNode> {
+    // Another page, another person: a fold opened on one is closed on the next.
+    const place = JSON.stringify(route);
+    if (place !== this.#foldsOf) this.#layoutFolds.clear();
+    this.#foldsOf = place;
     this.#route = route.kind;
     this.#account.leave(route.kind);
     this.#signin.leave(route.kind);
@@ -584,9 +620,10 @@ export class Shell {
         return this.#render({ kind: "home" });
       }
       if (route.kind === "sign-in") return this.#signInPage(undefined, "#/", route.reason);
+      if (route.kind !== "invite") await this.#publicOptions();
       if (route.kind === "recover") return this.#signin.recover();
       if (route.kind === "setup") return this.#account.setup();
-      const options = await this.#signin.options();
+      const options = await this.#publicOptions();
       return this.#account.acceptInvite({ providers: this.#signin.inviteButtons(options), passwords: options?.passwords, start: (provider, token) => this.#signin.start(provider, token) });
     }
     let me: WorkspaceUser;
@@ -605,10 +642,10 @@ export class Shell {
     // The menu's kinds and Home's cards, through the client cache (issue
     // #331): read again after a change made here or a short age, so a click
     // or a form's re-render does not ask every plugin for its pages again.
-    this.#nav = { data: await loadNavData(this.#client) };
+    this.#nav = { data: await loadNavData(this.#client, this.#plain) };
     const appearance = this.#nav?.data.appearance;
     if (appearance) {
-      const key = appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : "";
+      const key = `${appearance.theme ? (appearance.theme.key ?? appearance.theme.plugin) : ""} ${appearance.kit?.app ? `${appearance.kit.plugin}@${appearance.kit.version}` : ""}`;
       if (this.#themeKey !== undefined && key !== this.#themeKey) this.#themeChanged();
       this.#themeKey = key;
     }
@@ -620,9 +657,11 @@ export class Shell {
     this.#framing = this.#refreshFrame(me.id);
     const page = await this.#page(route, me);
     const summary = this.#summaryNow;
-    const current = hashOf(route);
+    // A list that is a tab of another one's marks that one in the menu.
+    const under = route.kind === "store" && !route.id ? nav.kinds.find((k) => k.name === route.thingKind) : undefined;
+    const current = under ? storeHref(topKind(nav.kinds, under).name) : hashOf(route);
     const frame: MenuFrame = { business: nav.business, waiting: this.#waiting, running: summary ? summary.running : null, session: this.#account.sessionBar(me), closedAreas: this.#areas?.closed() };
-    const framed = frameTables(page);
+    const framed = frameTables(arrange(page, this.#look()));
     return h(
       "div",
       { class: "frame", id: "frame" },
@@ -752,6 +791,8 @@ export class Shell {
         return this.#backups.render(me);
       case "appearance":
         return this.#appearance.render(me);
+      case "components":
+        return this.#appearance.components();
       case "store": {
         const kindInfo = (this.#nav?.data ?? EMPTY_NAV).kinds.find((x) => x.name === route.thingKind);
         const defaultPanel = kindInfo?.detail?.panel ? `${kindInfo.owner}/${kindInfo.detail.panel}` : undefined;
@@ -804,7 +845,7 @@ export class Shell {
       { group: "Go to", label: "Activity", href: "#/activity" },
     ];
     for (const area of menuSections(nav, layoutOf(nav))) for (const e of area.entries) items.push({ group: "Go to", label: one(e.label), hint: one(area.label), href: e.href });
-    for (const k of nav.kinds.filter((x) => !x.menu)) items.push({ group: "Go to", label: one(k.plural), href: storeHref(k.name) });
+    for (const k of nav.kinds.filter((x) => !x.menu || topKind(nav.kinds, x) !== x)) items.push({ group: "Go to", label: one(k.plural), href: storeHref(k.name) });
     for (const area of ownAreas(me, nav)) for (const e of area.entries) items.push({ group: "Go to", label: one(e.label), hint: area.label, href: e.href });
     for (const p of nav.plugins ?? []) items.push({ group: "Go to", label: one(p.displayName), hint: "Plugin", href: `#/plugins/${p.name}` });
     for (const f of nav.forms ?? []) items.push({ group: "Actions", label: one(f.label), hint: `${one(f.page)}, ${one(f.pluginName)}`, href: f.href });

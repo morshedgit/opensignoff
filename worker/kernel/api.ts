@@ -21,7 +21,7 @@ import { CONTRACT_DIGEST, CONTRACT_HEADER } from "../../contract/digest.ts";
 import manifestSchema from "../../contract/v0/manifest.schema.json" with { type: "json" };
 import { validateSchema, type JsonSchema } from "../../contract/v0/jsonschema.ts";
 import { MODE_ATTR, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
-import { type Appearance, AppearanceError, appStylesheet, chooseAppearance, frameStyle, kitCss, kindWithLayout, readAppearance, SLOTS, themeSample, type Slot } from "./appearance.ts";
+import { type Appearance, AppearanceError, appKitCss, appStylesheet, chooseAppearance, frameStyle, isPlain, kitCss, kitSample, kindWithLayout, layoutParts, publicScreens, readAppearance, SLOTS, themeSample, type Slot, withoutLook } from "./appearance.ts";
 import * as crm from "./crm.ts";
 import { contactFieldsView, contactFieldsViews, wrapFieldView } from "./contact-fields.ts";
 import { appOrigin, errorMessage, plugins, publicUrl, testMode, type KernelEnv, type Refusal } from "./env.ts";
@@ -331,9 +331,19 @@ const refusedAnswer = (r: Refused) => {
 const startAnswer = (r: { ok: true; url: string; cookie: string }) =>
   new Response(JSON.stringify({ url: r.url }), { headers: { "content-type": "application/json", "set-cookie": r.cookie } });
 
+// The look a page is drawn with: the active one, or none under /?plain.
+async function lookFor(c: { env: KernelEnv; req: { header(name: string): string | undefined } }): Promise<Appearance> {
+  const a = await readAppearance(c.env);
+  return isPlain(c.req.header("cookie")) ? withoutLook(a) : a;
+}
+
 // What the sign-in page shows: whether passwords are allowed and a button
 // per enabled provider (id and label only).
-route("GET", "/signin/providers", "public", async (c) => c.json({ ...(await signinSettings(c.env)), providers: await enabledProviders(c.env) }));
+route("GET", "/signin/providers", "public", async (c) => {
+  // How the active layout arranges the pages before sign-in, when it does.
+  const screens = publicScreens(await lookFor(c));
+  return c.json({ ...(await signinSettings(c.env)), providers: await enabledProviders(c.env), ...(screens ? { screens } : {}) });
+});
 
 // Starts a sign-in, or accepting an invite (`purpose: "invite"` with the
 // invite code), through a provider: the answer is the provider's address to
@@ -357,7 +367,7 @@ route("GET", "/signin/:id/callback", "public", async (c) => {
   const headers = new Headers({ "cache-control": "no-store" });
   headers.append("set-cookie", clearedFlowCookie());
   const go = (to: string) => {
-    headers.set("location", `/#/${to}`);
+    headers.set("location", `/${isPlain(c.req.header("cookie")) ? "?plain" : ""}#/${to}`);
     return new Response(null, { status: 303, headers });
   };
   const toProfile = end.purpose === "link";
@@ -710,7 +720,7 @@ async function viewFrame(c: C, pluginName: string, viewId: string, input: Record
       : "<p>This view could not be shown.</p>";
   // Issue #259: the active theme's --os-* variables (the app's own values
   // when none is active), so a View that uses them follows the theme.
-  const look = await readAppearance(c.env);
+  const look = await lookFor(c);
   const theme = look.theme?.theme ?? null;
   const kit = approval ? undefined : await kitCss(c.env, look);
   // Light or dark as the person chose in this browser (issue #280): the app
@@ -754,7 +764,7 @@ route("GET", "/plugins/:name/experiences/:id/frame", ANY_ROLE, async (c) => {
   const id = c.req.param("id")!;
   const x = PLUGIN_NAME.test(name) && EXPERIENCE_ID.test(id) ? await plugins(c.env, name).experience(id) : null;
   if (!x) return apiError(404, "experience.unknown", "This plugin has no such experience.");
-  const look = await readAppearance(c.env);
+  const look = await lookFor(c);
   const theme = look.theme?.theme ?? null;
   const kit = await kitCss(c.env, look);
   const mode = c.req.query("mode");
@@ -865,7 +875,8 @@ route("POST", "/plugins/:name/experiences/:id/failed", ANY_ROLE, async (c) => {
 
 // Public: the sign-in page follows the theme too. Only design values.
 route("GET", "/theme.css", "public", async (c) => {
-  const css = appStylesheet((await readAppearance(c.env)).theme?.theme ?? null);
+  const a = await readAppearance(c.env);
+  const css = appStylesheet(a.theme?.theme ?? null, await appKitCss(c.env, a));
   return new Response(css, { headers: { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "public, max-age=60" } });
 });
 
@@ -875,6 +886,7 @@ route("GET", "/appearance", ANY_ROLE, async (c) => {
     theme: a.theme ? { plugin: a.theme.plugin, displayName: a.theme.displayName, key: `${a.theme.plugin}@${a.theme.version}`, ...(a.theme.theme.logo ? { logo: a.theme.theme.logo } : {}), ...(a.theme.theme.mode ? { mode: a.theme.theme.mode } : {}) } : null,
     layout: a.layout ? { plugin: a.layout.plugin, displayName: a.layout.displayName, ...a.layout.layout } : null,
     kit: a.kit,
+    components: await layoutParts(c.env, a),
     themes: a.themes,
     layouts: a.layouts,
     kits: a.kits,
@@ -899,6 +911,8 @@ route("POST", "/appearance", OWNER, async (c) => {
 // in light and dark, written by the kernel from values the validator
 // passed. `t` is the theme as base64url JSON (the install card sends the
 // one in the bundle it shows).
+route("GET", "/kit/sample", ANY_ROLE, async (c) => sealedFrame(await kitSample(c.env, await lookFor(c)), THEME_SAMPLE_CSP));
+
 route("GET", "/theme/sample", ANY_ROLE, (c) => {
   let theme: ThemeDecl | null = null;
   try {
@@ -1618,7 +1632,7 @@ function thingError(err: unknown): Response {
 
 route("GET", "/kinds", ANY_ROLE, async (c) => {
   // Issue #259: the active layout may show a kind's list as a board or cards.
-  const [kinds, a] = await Promise.all([allKinds(c.env), readAppearance(c.env)]);
+  const [kinds, a] = await Promise.all([allKinds(c.env), lookFor(c)]);
   return c.json({ kinds: kinds.map((k) => kindWithLayout(kindView({ ...k, build: cardsBuild(k, a) }), a.layout?.layout ?? null)) });
 });
 
@@ -1651,7 +1665,7 @@ route("POST", "/kinds/:kind/cards", ANY_ROLE, async (c) => {
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > CARD_IDS_MAX || !ids.every((id) => typeof id === "string" && THING_ID.test(id)) || new Set(ids).size !== ids.length) {
     return apiError(400, "input.invalid", `Send ids: 1 to ${CARD_IDS_MAX} different thing ids.`);
   }
-  const look = await readAppearance(c.env);
+  const look = await lookFor(c);
   const build = cardsBuild(kind, look);
   const user = c.get("user");
   let r;

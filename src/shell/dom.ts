@@ -3,6 +3,7 @@
 // never parses HTML, so text stays text.
 import { cardContent, EXPERIENCE_SANDBOX, isExperiencePath, isPreviewPath, safeUrl, withMode, type FormFiles, type FormValues, type VElement, type VNode } from "./vdom.ts";
 import { cardHost } from "./card-host.ts";
+import { partClass } from "./parts.ts";
 
 // The attributes a preview frame keeps (vdom.ts previewFrame).
 const FRAME_ATTRS = new Set(["title", "class", "referrerpolicy", "loading"]);
@@ -25,6 +26,9 @@ export function toDom(node: VNode, doc: DocLike): Node {
     if ((name === "href" || name === "src") && !safeUrl(value)) continue;
     el.setAttribute(name, value);
   }
+  // The design kit's name for what this is, beside the app's (parts.ts).
+  const cls = partClass(node.tag, node.attrs);
+  if (cls && cls !== node.attrs.class) el.setAttribute("class", cls);
   for (const child of node.children) el.appendChild(toDom(child, doc));
   const { submit, click, input, busy, toggle } = node.on;
   if (input) el.addEventListener("input", () => input((el as HTMLInputElement).value));

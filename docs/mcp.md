@@ -59,7 +59,7 @@ Some clients (ChatGPT among them) accept only OAuth for a remote MCP server, not
 | Tool | Who | What it does |
 |------|-----|--------------|
 | `whoami` | any | The user and role the token acts as |
-| `get_playbook` | any | How to do the work at hand: `daily-work`, `build-a-plugin`, `review-a-plugin`, `change-the-core` and the `principles` (`docs/playbooks`, `docs/principles.md`). A daily-work connection has only the first |
+| `get_playbook` | any | How to do the work at hand: `daily-work`, `build-a-plugin`, `review-a-plugin`, `change-the-design`, `change-the-core` and the `principles` (`docs/playbooks`, `docs/principles.md`). A daily-work connection has only the first |
 | `get_contract` | any | The contract: authoring rules, every scope with its consent text, core events, reserved names, the manifest and UI schemas, `types.ts`, the example plugin `notes`, the steps, and `beforeYouBuild` (below) |
 | `validate_plugin` | any | Checks a bundle; for an installed name also the upgrade rules and the consent report |
 | `preview_plugin` | owner, marketer | Installs a bundle into a throwaway preview and summarizes its UI (section 4): each page's components with a sample of their answers (`ui`), and the `ui.json` components list a kind shows (`components`, added since 0.7, issue #467) when there is one |

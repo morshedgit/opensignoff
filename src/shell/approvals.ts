@@ -58,6 +58,8 @@ import { bundleIcon } from "../../contract/v0/icon.ts";
 import { footerText, type FooterOptions } from "../../contract/v0/footer.ts";
 import { eventUses, eventValuesCardText, eventValueWords, exitWords, flowLimits, flowProblems, listSections, OWN_VALUES_TRUST, stepWords, type FrozenFlowSteps } from "../../contract/v0/flow.ts";
 import { pluginIcon } from "./icon.ts";
+import { askOf, askTitle } from "./ask.ts";
+import { lines, screen, type Line } from "./arrange.ts";
 
 // How many tickets the list shows at first, and at most (Show more).
 const LIST_PAGE = 50;
@@ -175,20 +177,48 @@ export class ApprovalInbox {
     );
     const readOnly = filter === "requested";
     const empty = filter === "pending" ? "Nothing is waiting for you." : filter === "requested" ? "You have not asked for any sign-offs, and no action you ran is waiting for one." : "No approvals yet.";
-    return h(
-      "section",
-      { class: "inbox" },
-      h("h1", {}, "Approvals"),
-      this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null,
-      h("p", { class: "muted" }, "Open an item to see what will happen if you approve it: what, to whom and from whom first, then the rest in panels you may open. You can decide without opening them. Text marked \"Written by the plugin\" comes from the plugin, not from opensignoff."),
-      [...this.#failed].map(([id, f]) => this.#failedNotice(id, f.title, f.failure, true)),
-      switcher,
-      readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
-      listed.length ? shown.map(({ s, card }) => (card ? this.#safeCard(card, readOnly) : this.#lineCard(s))) : h("p", { class: "card empty" }, empty),
-      more
+    return screen("approvals", { class: "inbox" }, {
+      title: h("h1", {}, "Approvals"),
+      _contract: this.#contract ? h("div", { class: "notice error", role: "alert" }, this.#contract) : null,
+      _failed: [...this.#failed].map(([id, f]) => this.#failedNotice(id, f.title, f.failure, true)),
+      tabs: switcher,
+      list: [readOnly ? h("p", { class: "muted" }, "What you asked for, and the sends your actions asked for, with how they ended. You cannot decide them here.") : null,
+      listed.length ? this.#list(shown, readOnly) : h("p", { class: "card empty" }, empty)],
+      more: more
         ? hOn("button", { type: "button", id: "approvals-more" }, { click: () => this.more() }, "Show more")
         : null,
-    );
+    });
+  }
+
+  // The open ones as cards; each run of closed ones is a list.
+  #list(shown: readonly { s: ShellApprovalSummary; card: ShellApproval | null }[], readOnly: boolean): VNode[] {
+    const out: VNode[] = [];
+    let run: ShellApprovalSummary[] = [];
+    const end = () => {
+      if (run.length) out.push(lines("approvals", "list", run.map((a) => this.#line(a)), h("div", { class: "lines-own" }, run.map((a) => this.#lineCard(a)))));
+      run = [];
+    };
+    for (const { s, card } of shown) {
+      if (!card) run.push(s);
+      else {
+        end();
+        out.push(this.#safeCard(card, readOnly));
+      }
+    }
+    end();
+    return out;
+  }
+
+  #line(a: ShellApprovalSummary): Line {
+    const failure = failureView(a);
+    let title: Child = "An approval";
+    try {
+      title = askTitle(a);
+    } catch {
+      // The kernel's own words, when its summary cannot be read.
+    }
+    const id = typeof a?.approvalId === "string" ? a.approvalId : null;
+    return { title, text: failure ? "Approved, but it failed" : stateLabel(a.state), when: typeof a?.createdAt === "string" ? formatValue(a.createdAt, "datetime", this.#opts.format) : null, tone: failure || a.state === "rejected" || a.state === "expired" ? "bad" : a.state === "approved" ? "good" : a.state === "pending" ? "wait" : undefined, href: id ? `#/approvals/t/${encodeURIComponent(id)}` : null };
   }
 
   // The digest of each card's payload as shown, sent with a decision.
@@ -269,7 +299,7 @@ export class ApprovalInbox {
     const failed = this.#loadFailed.get(id);
     let heading: Child[];
     try {
-      heading = headlineNode(a);
+      heading = askTitle(a);
     } catch {
       heading = ["An approval"];
     }
@@ -287,7 +317,7 @@ export class ApprovalInbox {
             } else if (!o) this.#lines.delete(id);
           },
         },
-        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, heading), lineFields(a)),
+        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, heading)),
         h(
           "div",
           { class: "approval-body" },
@@ -340,9 +370,8 @@ export class ApprovalInbox {
     const direct = requester !== null && isCore(a);
     const id = a.approvalId;
     const fold: Fold = (key, line, ...content) => this.#panel(`${key}-${id}`, line, ...content);
-    // Issue #260: the lead (what, to whom, from whom, the samples or the
-    // document, every warning, the buttons) is always shown; the rest is in
-    // panels that start closed. Approving never needs a panel opened.
+    // The question, what is new or risky (ask.ts), what goes out and the
+    // buttons; the rest is under Details. Approving never needs it opened.
     // Issue #350: an item that hands out links to files has the same parts.
     const email =
       a.payload?.kind === "email_item"
@@ -386,6 +415,10 @@ export class ApprovalInbox {
       ),
     );
     const open = this.#lines.has(id) || this.#errors.has(id) || this.#open.has(id);
+    const ask = askOf(a);
+    // A plugin's files, permissions and what it takes with it are long: what
+    // is new or risky in them is said above, and all of it is under Details.
+    const folded = a.payload?.kind === "plugin_install" || a.payload?.kind === "plugin_upgrade" || a.payload?.kind === "plugin_uninstall";
     return h(
       "article",
       { class: "card approval", id: `approval-${id}` },
@@ -393,29 +426,43 @@ export class ApprovalInbox {
         "details",
         { class: "approval-line", id: `line-${id}`, open },
         { toggle: (o) => void (o ? this.#lines.add(id) : this.#lines.delete(id)) },
-        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, headlineNode(a))),
-        h(
-          "div",
-          { class: "approval-body" },
-          failure ? failureBox(failure) : null,
-          a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
-          a.comment ? h("dl", { class: "meta" }, h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))) : null,
-          direct ? h("dl", { class: "meta", id: `requested-by-${id}` }, h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))) : null,
-          gate ? this.#gateView(a, summary) : email ? email.lead : payloadView(a.payload, direct ? "requester" : "plugin", id),
-          a.state === "pending" && !readOnly ? this.#catalogOffers(a) : null,
-          hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
-          email?.warnings,
+        h("summary", {}, h("span", { class: `badge state-${failure ? "rejected" : a.state}` }, failure ? "Approved, but it failed" : stateLabel(a.state)), " ", h("h2", {}, askTitle(a))),
+        screen("approval", { class: "approval-body" }, {
+          _failure: failure ? failureBox(failure) : null,
+          _withdrawn: a.state === "withdrawn" ? h("p", { class: "notice" }, isStr(a.withdrawnReason) ? reveal(a.withdrawnReason) : "The kernel withdrew this request. Nothing was performed.") : null,
+          _comment: a.comment ? h("dl", { class: "meta" }, h("dt", {}, "Approver's comment"), h("dd", {}, h("pre", { class: "quote" }, reveal(a.comment)))) : null,
+          _hidden: hidden.length ? h("div", { class: "notice error", role: "alert" }, `This item contains ${hidden.length} hidden character${hidden.length === 1 ? "" : "s"} (${[...new Set(hidden)].join(", ")}), shown where they occur as markers.`) : null,
           // A person who asked for it, or ran the action, and is now disabled
-          // bears on the decision: said in the lead, not only in a panel.
-          runBy?.disabled === true || (direct && requester.disabled === true)
-            ? h("p", { class: "notice error", id: `disabled-${id}` }, direct ? "Requested by " : "Action run by ", requesterText(direct ? requester : runBy!), ".")
-            : null,
-          email && isObj(a.standing) ? this.#standingView(a, readOnly) : null,
-          readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
-          a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
-          a.state === "pending" && !readOnly && !summary ? this.#decisionForm(a, problems.length === 0) : null,
-          h("div", { class: "panels" }, email?.panels, pluginPanel, technical),
-        ),
+          // bears on the decision: said in the open, not only under Details.
+          _disabled:
+            runBy?.disabled === true || (direct && requester.disabled === true)
+              ? h("p", { class: "notice error", id: `disabled-${id}` }, direct ? "Requested by " : "Action run by ", requesterText(direct ? requester : runBy!), ".")
+              : null,
+          _readonly: readOnly && a.state === "pending" ? h("p", { class: "notice" }, "Waiting for a decision. You can follow it here, but not decide it.") : null,
+          // Who asked bears on the answer: a person, or the plugin.
+          ask: h("p", { class: "ask-line", id: `ask-${id}` }, ask.line, direct ? [" Asked by ", requesterText(requester), "."] : folded || isCore(a) ? null : ` Asked by the plugin ${one(a.plugin.name)}.`),
+          risks: [
+            ask.risks.length || ask.concerns?.length
+              ? h("div", { class: "ask-risks", id: `risks-${id}` }, ask.heading ? h("h3", {}, ask.heading) : null, ask.risks.length ? h("ul", {}, ask.risks.map((r) => h("li", { class: r.bad ? "risk bad" : "risk" }, r.text))) : null, ask.concerns?.length ? [h("h3", {}, "Left open by the AI's review"), h("ul", {}, ask.concerns.map((c) => h("li", { class: "risk" }, c)))] : null)
+              : null,
+            a.state === "pending" && !readOnly ? this.#catalogOffers(a) : null,
+          ],
+          content: gate ? this.#gateView(a, summary) : email ? email.content : folded ? null : payloadView(a.payload, direct ? "requester" : "plugin", id),
+          decision: [
+            email && isObj(a.standing) && a.state !== "pending" ? this.#standingView(a, readOnly) : null,
+            a.state === "pending" && !readOnly && !summary && problems.length ? errorBox("Approve is not offered because:", problems) : null,
+            a.state === "pending" && !readOnly && !summary ? this.#decisionForm(a, problems.length === 0) : null,
+          ],
+          details: fold(
+            "details",
+            "Details",
+            h("p", { class: "muted", id: `full-${id}` }, "In full: ", headlineNode(a), "."),
+            direct ? h("dl", { class: "meta", id: `requested-by-${id}` }, h("dt", {}, "Requested by"), h("dd", {}, requesterText(requester))) : null,
+            gate ? pageFacts(id, a.payload as PagePublishPayload) : email ? email.facts : folded ? payloadView(a.payload, "plugin", id) : null,
+            email?.warnings,
+            h("div", { class: "panels" }, email?.panels, pluginPanel, technical),
+          ),
+        }, { tag: "div", of: id }),
       ),
     );
   }
@@ -533,21 +580,24 @@ export class ApprovalInbox {
     if (approvable) this.#noApprove.delete(a.approvalId);
     else this.#noApprove.add(a.approvalId);
     const err = this.#errors.get(a.approvalId);
-    const consent = approvable && (a.payload.kind === "plugin_install" || a.payload.kind === "plugin_upgrade") ? bundleConsentCount(a.payload) : 0;
-    const approveLabel = consent > 0 ? `Approve and grant ${consent} new permission${consent === 1 ? "" : "s"}` : "Approve";
     return hOn(
       "form",
       { class: "decision", id: `decide-${a.approvalId}` },
       { submit: (v) => this.decide(a.approvalId, v), busy: "Saving…" },
-      h("label", { for: `comment-${a.approvalId}` }, "Comment (required for Request changes)"),
-      h("textarea", { id: `comment-${a.approvalId}`, name: "comment", rows: 2 }, err?.comment ?? ""),
       err ? h("div", { class: "notice error", role: "alert" }, err.message) : null,
       h(
         "div",
         { class: "buttons" },
-        approvable ? h("button", { type: "submit", name: "decision", value: "approve", class: "primary" }, approveLabel) : null,
-        h("button", { type: "submit", name: "decision", value: "request_changes" }, "Request changes"),
+        approvable ? h("button", { type: "submit", name: "decision", value: "approve", class: "primary" }, "Approve") : null,
+        h("button", { type: "submit", name: "decision", value: "request_changes" }, "Ask for changes"),
         h("button", { type: "submit", name: "decision", value: "reject", class: "danger" }, "Reject"),
+      ),
+      h(
+        "details",
+        { class: "fold", id: `say-${a.approvalId}`, open: err !== undefined },
+        h("summary", {}, "Add a comment"),
+        h("label", { for: `comment-${a.approvalId}`, class: "small muted" }, "To ask for changes, say what should change."),
+        h("textarea", { id: `comment-${a.approvalId}`, name: "comment", rows: 2 }, err?.comment ?? ""),
       ),
     );
   }
@@ -558,7 +608,7 @@ export class ApprovalInbox {
     const comment = typeof values.comment === "string" ? values.comment : "";
     const shown = this.#shown.get(approvalId);
     if (!DECISIONS.has(decision)) {
-      this.#errors.set(approvalId, { message: "Choose Approve, Request changes or Reject.", comment });
+      this.#errors.set(approvalId, { message: "Choose Approve, Ask for changes or Reject.", comment });
     } else if (decision === "approve" && (this.#noApprove.has(approvalId) || !shown)) {
       this.#errors.set(approvalId, { message: this.#contract ?? "This item cannot be shown in full, so it cannot be approved here.", comment });
     } else if (decision === "request_changes" && comment.trim() === "") {
@@ -580,22 +630,6 @@ export class ApprovalInbox {
     }
     this.#opts.onChange();
   }
-}
-
-// Issue #331: on a closed line, the card fields the item's kind declares
-// (the plugin's own choice of what matters), as the kernel's summary carries
-// them: plugin text, marked so, a long one cut. The open card shows each in
-// full.
-function lineFields(a: ShellApprovalSummary): VNode | null {
-  const line = a?.summary;
-  if (!isObj(line) || (line.kind !== "email_item" && line.kind !== "share_item" && line.kind !== "internal_item") || !Array.isArray(line.fields) || !line.fields.length) return null;
-  const shownValue = (f: { value: unknown; cut?: true }): string =>
-    f.value === null || f.value === undefined ? (f.cut ? "(too long to show here; open it to see it)" : "") : typeof f.value === "string" ? f.value : typeof f.value === "object" ? JSON.stringify(f.value) : String(f.value);
-  return h(
-    "dl",
-    { class: "line-fields plugin-text", title: "Written by the plugin" },
-    line.fields.flatMap((f) => [h("dt", {}, reveal(String(f.title), { newlines: false })), h("dd", {}, reveal(shownValue(f), { newlines: false }))]),
-  );
 }
 
 function safeHeadline(a: ShellApproval): string {
@@ -1260,6 +1294,9 @@ function contentFrame(approvalId: string, bare: boolean, title: string, cls: str
 // A panel maker: an id, the closed line, the contents (issue #260). The
 // inbox keeps each panel's state; payloadView, shown on its own, folds
 // without keeping any.
+// A send's card in parts: `content` is what goes out, in the open; `facts` and
+// the rest go under Details. `lead` is both.
+export type SendParts = { lead: VNode; facts: Child; content: Child; warnings: VNode; panels: VNode[]; technical: Child };
 export type Fold = (id: string, line: Child, ...content: Child[]) => VNode;
 const statelessFold: Fold = (id, line, ...content) => h("details", { class: "panel", id }, h("summary", {}, line), h("div", { class: "panel-body" }, content));
 
@@ -1567,15 +1604,13 @@ export function textDiffersFromHtml(text: string, html: string): boolean {
   return extra >= 3 && extra / Math.max(shownWords.length, 1) > 0.05;
 }
 
-export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
+export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fold = statelessFold): SendParts {
   const sample = Array.isArray(p.sample) ? p.sample.filter(isObj) : [];
   const leftOut = isCount(p.leftOut) ? p.leftOut : 0;
   const missing = isCount(p.missing) ? p.missing : 0;
   const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
   const flow = isObj(p.flow) ? p.flow : null;
-  const lead = h(
-    "div",
-    { class: "payload email" },
+  const facts: Child = [
     p.on && flow
       ? h(
           "p",
@@ -1633,21 +1668,24 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     ),
     p.samples
       ? h(
+            "p",
+            { class: "muted", id: `samples-footer-${approvalId}` },
+            `When each email is sent, opensignoff fills in your business name and address${p.purpose === "marketing" ? " and the person's own unsubscribe link" : ""} where the email places them ({{business.name}}, {{business.address}}${p.purpose === "marketing" ? ", {{unsubscribe_url}}" : ""}), and adds at the end any of them the email does not place itself.`,
+          )
+      : null,
+  ];
+  const content: Child = [
+    p.samples
+      ? h(
           "figure",
           { class: "frame-box lead" },
           h("figcaption", {}, "Email preview (samples made by the plugin)"),
           previewFrame(`/api/approvals/${encodeURIComponent(approvalId)}/samples`, `Samples by the plugin ${one(p.item?.kind)}`, "email-frame large"),
-          // Issue #477: the samples show the footer's placeholders as written.
-          h(
-            "p",
-            { class: "muted", id: `samples-footer-${approvalId}` },
-            `When each email is sent, opensignoff fills in your business name and address${p.purpose === "marketing" ? " and the person's own unsubscribe link" : ""} where the email places them ({{business.name}}, {{business.address}}${p.purpose === "marketing" ? ", {{unsubscribe_url}}" : ""}), and adds at the end any of them the email does not place itself.`,
-          ),
         )
       : null,
     flow ? flowView(approvalId, flow.flow as FrozenFlowSteps, flow.lists, p.listsPreview, flow.events, isObj(p.on) && isStr(p.on.event) ? p.on.event : undefined, flow.ownValues, isObj(p.business) && isStr(p.business.name) && isStr(p.business.address) ? { business: { name: p.business.name, address: p.business.address }, marketing: p.purpose === "marketing", link: "standin" } : undefined) : null,
     filesView(approvalId, p.files),
-  );
+  ];
   const warnings = h(
     "div",
     { class: "warnings" },
@@ -1688,7 +1726,7 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
     ),
   );
   const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;
-  return { lead, warnings, panels, technical };
+  return { lead: h("div", { class: "payload" }, facts, content), facts, content, warnings, panels, technical };
 }
 
 // Issue #350, gate.share: an item that hands out links to files. The lead,
@@ -1696,13 +1734,13 @@ export function itemSendParts(approvalId: string, p: EmailItemPayload, fold: Fol
 // file with a preview at the version the ask froze. The warnings: that the
 // plugin decides who gets a link, and that a change ends it. The panel,
 // closed: the fields the kind lists.
-export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: string, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
+export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: string, fold: Fold = statelessFold): SendParts {
   const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
   const share = Array.isArray(p.share) ? p.share.filter(isObj) : [];
-  const lead = h(
-    "div",
-    { class: "payload share" },
+  const facts: Child = [
     h("p", { class: "notice", id: `share-text-${approvalId}` }, shareCardText(one(plugin), p.minutes)),
+  ];
+  const content: Child = [
     filesView(approvalId, share, p.minutes),
     share.length
       ? h(
@@ -1711,7 +1749,7 @@ export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: 
           share.map((f) => [h("dt", {}, byPlugin("the field's name", one(f.fieldTitle))), h("dd", {}, one(f.name), ` (version ${Number(f.version)})`)]),
         )
       : null,
-  );
+  ];
   const warnings = h(
     "div",
     { class: "warnings" },
@@ -1728,7 +1766,7 @@ export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: 
     ),
   ];
   const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;
-  return { lead, warnings, panels, technical };
+  return { lead: h("div", { class: "payload" }, facts, content), facts, content, warnings, panels, technical };
 }
 
 // Issue #367, gate.internal: an item that tells the team. The lead, always
@@ -1736,14 +1774,12 @@ export function shareItemParts(approvalId: string, p: ShareItemPayload, plugin: 
 // role (and who holds each role now), the sender, and the email exactly as
 // written, with its placeholders. The panel, closed: the fields the kind
 // lists.
-export function internalItemParts(approvalId: string, p: InternalItemPayload, fold: Fold = statelessFold): { lead: VNode; warnings: VNode; panels: VNode[]; technical: Child } {
+export function internalItemParts(approvalId: string, p: InternalItemPayload, fold: Fold = statelessFold): SendParts {
   const fields = Array.isArray(p.fields) ? p.fields.filter(isObj) : [];
   const team = isObj(p.team) ? p.team : { addresses: [], roles: [] };
   const members = Array.isArray(p.members) ? p.members.filter(isObj) : [];
   const t = isObj(p.template) ? p.template : { subject: "", text: "" };
-  const lead = h(
-    "div",
-    { class: "payload internal" },
+  const facts: Child = [
     h(
       "p",
       { class: "notice", id: `on-trigger-${approvalId}` },
@@ -1752,6 +1788,8 @@ export function internalItemParts(approvalId: string, p: InternalItemPayload, fo
       ".",
     ),
     h("p", { class: "notice", id: `internal-text-${approvalId}` }, internalCardText(isCount(p.perDay) ? p.perDay : undefined)),
+  ];
+  const content: Child = [
     h(
       "dl",
       { class: "meta", id: `team-${approvalId}` },
@@ -1787,7 +1825,7 @@ export function internalItemParts(approvalId: string, p: InternalItemPayload, fo
       ),
     ),
     h("p", { class: "muted" }, "Plain text only. {{event.…}} is filled in from the event and {{contact.name}}, {{contact.email}} and {{contact.phone}} from its contact, as text; line breaks in the subject become spaces."),
-  );
+  ];
   const warnings = h(
     "div",
     { class: "warnings" },
@@ -1802,12 +1840,14 @@ export function internalItemParts(approvalId: string, p: InternalItemPayload, fo
     ),
   ];
   const technical = isObj(p.item) ? [h("dt", {}, "Item"), h("dd", {}, h("code", {}, one(p.item.kind)), " ", h("code", {}, one(p.item.id)))] : null;
-  return { lead, warnings, panels, technical };
+  return { lead: h("div", { class: "payload" }, facts, content), facts, content, warnings, panels, technical };
 }
 
 // gate.publish: the page exactly as it will be served, and what a form on it
 // records.
-function pageView(approvalId: string, p: PagePublishPayload, open: boolean): VNode {
+// The page's address, what it replaces and what a form on it records, for
+// Details.
+function pageFacts(approvalId: string, p: PagePublishPayload): VNode {
   const f = isObj(p.form) ? p.form : null;
   const keep = f && Array.isArray(f.keep) ? f.keep.filter(isObj) : [];
   const r = isObj(p.replaces) ? p.replaces : null;
@@ -1849,6 +1889,13 @@ function pageView(approvalId: string, p: PagePublishPayload, open: boolean): VNo
           : null,
       ),
     ),
+  );
+}
+
+function pageView(approvalId: string, p: PagePublishPayload, open: boolean): VNode {
+  return h(
+    "div",
+    { class: "payload page" },
     filesView(approvalId, p.files),
     open ? h("figure", { class: "frame-box" }, h("figcaption", {}, "The page as it will be served. Scripts do not run here; a page with scripts can load other content when it runs on your site."), contentFrame(approvalId, false, "The page as it will be served", "page-frame")) : null,
   );
@@ -2138,13 +2185,6 @@ export function bundleChanges(installed: BundleFiles | null, next: BundleFiles):
 function pick(r: UpgradeReport) {
   const { addedScopes, removedScopes, addedHosts, addedWebsite, addedCredentials, changedCredentials, addedSubscriptions, needsConsent } = r;
   return { addedScopes, removedScopes, addedHosts, addedWebsite, addedCredentials, changedCredentials, addedSubscriptions, widenedRoles: r.widenedRoles ?? [], loosenedEvents: r.loosenedEvents ?? [], changedFields: r.changedFields ?? [], removedFields: r.removedFields ?? [], changedFileFields: r.changedFileFields ?? [], removedFileFields: r.removedFileFields ?? [], needsConsent };
-}
-
-// New permissions, websites, keys (new or sent somewhere new) and event
-// subscriptions: everything the owner consents to again.
-function bundleConsentCount(p: Extract<ApprovalPayload, { kind: "plugin_install" | "plugin_upgrade" }>): number {
-  const c = bundleChanges(p.kind === "plugin_upgrade" ? p.installed : null, p.next);
-  return consentLines(c.addedScopes).length + c.addedHosts.length + (c.addedWebsite ? 1 : 0) + c.addedCredentials.length + c.changedCredentials.length + c.addedSubscriptions.length + c.widenedRoles.length + c.changedFields.length + c.changedFileFields.length;
 }
 
 // Write scopes imply their read scope; the consent screen shows one line
@@ -2523,7 +2563,7 @@ function kindPlacement(k: Record<string, unknown>, one: (v: unknown) => string, 
       ),
     );
   }
-  if (menu) parts.push(h("li", {}, "In the menu under ", h("strong", {}, one(menu.section)), typeof menu.order === "number" ? ` (order ${menu.order})` : ""));
+  if (menu) parts.push(h("li", {}, "In the menu under ", h("strong", {}, one(menu.section)), isStr(menu.under) ? [", as a tab of ", h("code", {}, one(menu.under))] : typeof menu.order === "number" ? ` (order ${menu.order})` : ""));
   if (list) {
     const cols = names(list.columns);
     if (cols.length) parts.push(h("li", {}, "Its list shows the fields ", cols.map((c, i) => [i ? ", " : "", h("code", {}, one(c))])));

@@ -7,6 +7,7 @@
 // This module has no DOM dependency, so `node --test` can render a whole page
 // and inspect the tree.
 
+import type { Line } from "./arrange.ts";
 import type { CardContent } from "./client.ts";
 
 export type FormValues = Record<string, string | boolean>;
@@ -40,6 +41,11 @@ export type VElement = {
   readonly children: readonly VNode[];
   // Issue #301: only on the node pluginCard makes, the card it draws.
   readonly card?: CardContent;
+  // Only on a screen of the app (arrange.ts): its pieces, which an active
+  // layout may arrange. Never drawn from here.
+  readonly screen?: { readonly id: string; readonly of?: string; readonly pieces: Readonly<Record<string, Child>>};
+  // A list on it, and its lines, which a component of the kit may draw.
+  readonly lines?: { readonly screen: string; readonly piece: string; readonly items: readonly Line[] };
 };
 
 export type VText = { readonly kind: "text"; readonly text: string };
@@ -126,7 +132,7 @@ export function withMode(src: string, mode: string | null | undefined): string {
   return (VIEW_PATH.test(src) || /^\/api\/plugins\/[a-z][a-z0-9-]{1,39}\/experiences\/[a-z][a-zA-Z0-9]{0,47}\/frame$/.test(src)) &&(mode === "light" || mode === "dark" || mode === "system") ? `${src}?mode=${mode}` : src;
 }
 const PREVIEW_PATH = new RegExp(
-  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples${MODE}|flow\/[a-z][a-z0-9-]{0,39})|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}${MODE}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view${MODE}|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
+  String.raw`^\/api\/(approvals\/[A-Za-z0-9_-]{1,100}\/(?:content(?:\/bare)?|samples${MODE}|flow\/[a-z][a-z0-9-]{0,39})|plugins\/[a-z][a-z0-9-]{0,39}\/views\/[a-z][a-z0-9-]{0,39}${MODE}|store\/${KIND}\/[A-Za-z0-9_-]{1,100}\/view${MODE}|kit\/sample|theme\/sample\?t=[A-Za-z0-9_-]{1,8000})$`,
 );
 
 export function isPreviewPath(value: string): boolean {

@@ -24,7 +24,8 @@ import { formatValue, type FormatOptions } from "./format.ts";
 import { pluginIcon } from "./icon.ts";
 import { pageHref } from "./plugin-view.ts";
 import { relationsLine } from "./approvals.ts";
-import { h, hOn, type VNode } from "./vdom.ts";
+import { h, hOn, type Child, type VNode } from "./vdom.ts";
+import { lines, screen, type Line } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type PluginsHomeOptions = { client: KernelClient; onChange: () => void; format?: FormatOptions };
@@ -108,15 +109,13 @@ export class PluginsHome {
         kept = err instanceof Error ? err : new Error(String(err));
       }
     }
-    return h(
-      "section",
-      {},
-      h("h1", {}, "Plugins"),
-      status(this.#status, "That did not work."),
-      plugins.length ? h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile)) : h("p", { class: "card empty" }, "No plugins are installed."),
-      h("p", {}, h("a", { class: "button", href: "#/catalog" }, "Add a plugin")),
-      kept === null || (!(kept instanceof Error) && kept.length === 0) ? null : this.#kept(kept),
-    );
+    return screen("plugins", {}, {
+      title: h("h1", {}, "Plugins"),
+      _status: status(this.#status, "That did not work."),
+      list: plugins.length ? lines("plugins", "list", plugins.map((p) => ({ title: one(p.displayName), text: [p.updateWaiting ? "Update waiting" : null, p.failing ? "Failing" : null].filter(Boolean).join(", "), tone: p.failing ? "bad" : p.updateWaiting ? "wait" : "good", href: pageHref(p.name, ""), id: `plugin-${p.name}`, picture: pluginIcon(p, "tile") })), h("ul", { class: "plugin-grid", id: "plugin-grid" }, plugins.map(pluginTile))) : h("p", { class: "card empty" }, "No plugins are installed."),
+      add: h("p", {}, h("a", { class: "button", href: "#/catalog" }, "Add a plugin")),
+      kept: kept === null || (!(kept instanceof Error) && kept.length === 0) ? null : this.#kept(kept),
+    });
   }
 
   async #catalog(me: WorkspaceUser): Promise<VNode> {
@@ -127,30 +126,43 @@ export class PluginsHome {
       return h("section", {}, h("h1", {}, "Catalog"), errorBox("Could not load the catalog.", errorMessages(err)));
     }
     const owner = me.role === "owner";
-    return h(
-      "section",
-      {},
-      h("h1", {}, "Catalog"),
-      h("p", { class: "muted" }, "Add something to the app. You see what a plugin may do, and approve it, before it runs."),
-      status(this.#status, "That did not work."),
-      list.length ? h("ul", { class: "catalog-list", id: "catalog-list" }, [...list].sort((a, b) => Number(a.state !== "available") - Number(b.state !== "available")).map((p) => this.#catalogItem(p, owner))) : h("p", { class: "card empty" }, "This release has no catalog."),
-    );
+    const sorted = [...list].sort((a, b) => Number(a.state !== "available") - Number(b.state !== "available"));
+    return screen("catalog", {}, {
+      title: h("h1", {}, "Catalog"),
+      intro: h("p", { class: "muted" }, "Add something to the app. You see what a plugin may do, and approve it, before it runs."),
+      _status: status(this.#status, "That did not work."),
+      list: list.length ? lines("catalog", "list", sorted.map((p) => this.#catalogLine(p, owner)), h("ul", { class: "catalog-list", id: "catalog-list" }, sorted.map((p) => this.#catalogItem(p, owner)))) : h("p", { class: "card empty" }, "This release has no catalog."),
+    });
   }
 
   #catalogItem(p: CatalogPlugin, owner: boolean): VNode {
     const state = catalogState(p);
     // Its first sentence says what it is for; the rest is one press away.
-    const said = one(p.description);
     const short = firstSentence(p.description);
     // An own version is the workspace's choice, so switching is not offered
     // up front.
     const quiet = p.state === "own";
-    const needs = (p.uses ?? []).filter((u) => u.required && !u.installed).map((u) => one(u.displayName ?? u.plugin));
     return h(
       "li",
       { id: `catalog-${p.name}`, class: "card catalog-item" },
       h("div", { class: "catalog-head" }, pluginIcon(p, "head"), h("div", {}, h("strong", { class: "tile-name" }, one(p.displayName)), h("p", { class: "muted" }, short))),
       h("div", { class: "catalog-foot" }, p.state === "available" ? null : h("span", { class: `badge ${state.cls}`, id: `catalog-state-${p.name}` }, state.label), owner && !quiet ? this.#catalogAction(p) : null),
+      this.#catalogRest(p, owner),
+    );
+  }
+
+  #catalogLine(p: CatalogPlugin, owner: boolean): Line {
+    const state = catalogState(p);
+    return { title: one(p.displayName), text: [firstSentence(p.description), p.state === "available" ? null : [" ", h("span", { class: `badge ${state.cls}`, id: `catalog-state-${p.name}` }, state.label)]], tone: p.state === "update" ? "wait" : p.state === "available" ? undefined : "good", id: `catalog-${p.name}`, picture: pluginIcon(p, "head"), actions: [owner && p.state !== "own" ? this.#catalogAction(p) : null, this.#catalogRest(p, owner)] };
+  }
+
+  #catalogRest(p: CatalogPlugin, owner: boolean): Child[] {
+    const state = catalogState(p);
+    const said = one(p.description);
+    const short = firstSentence(p.description);
+    const quiet = p.state === "own";
+    const needs = (p.uses ?? []).filter((u) => u.required && !u.installed).map((u) => one(u.displayName ?? u.plugin));
+    return [
       // What it cannot do without, so it is not found out after installing.
       needs.length ? h("p", { class: "muted small", id: `catalog-needs-${p.name}` }, `Install ${needs.join(" and ")} first.`) : null,
       this.#folds.node(`catalog-more-${p.name}`, "More", [
@@ -164,7 +176,7 @@ export class PluginsHome {
         // Issue #349: the plugins it works with, and the ones that use it.
         relationsLine(`catalog-relations-${p.name}`, p.uses, p.usedBy),
       ]),
-    );
+    ];
   }
 
   #catalogAction(p: CatalogPlugin): VNode | null {
@@ -197,7 +209,7 @@ export class PluginsHome {
         ? errorBox("Could not load the kept data.", errorMessages(kept))
         : kept.length === 0
           ? h("p", { class: "muted" }, "No data of an uninstalled plugin is kept.")
-          : h(
+          : lines("plugins", "kept", kept.map((k) => ({ title: one(k.displayName), text: `Version ${one(k.version)}, uninstalled ${fmt(k.uninstalledAt)}. Deleted on ${fmt(k.deleteAfter)}`, tone: "wait", id: `kept-${k.name}`, actions: this.#deleteControl(k.name) })), h(
               "table",
               { class: "table", id: "kept-data-table" },
               h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Plugin"), h("th", { scope: "col" }, "Version"), h("th", { scope: "col" }, "Uninstalled"), h("th", { scope: "col" }, "Deleted on"), h("th", { scope: "col" }, ""))),
@@ -216,7 +228,7 @@ export class PluginsHome {
                   ),
                 ),
               ),
-            );
+            ));
     return h(
       "section",
       { class: "kept-data" },

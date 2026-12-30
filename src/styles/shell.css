@@ -1,4 +1,5 @@
-/* Admin shell styles. Plugins ship no CSS; every plugin page uses these.
+/* Admin shell styles. Of a plugin's CSS only the active design kit's reaches
+   the app, in a layer of its own (docs/kernel.md section 26).
 
    The "Studio" design (issues #207 and #210): lilac grey and plum, larger
    type, roomier spacing, soft cards, one accent colour. A menu column with
@@ -14,8 +15,14 @@
    below, with the app's own look as their values (contract/v0/theme.ts
    holds the same; a test keeps the two equal). An active theme replaces
    them from /api/theme.css (the kernel writes it from the theme's checked
-   values) and the names the rules use follow, because they point at them.
-   Plugins ship no CSS into the app. */
+   values) and the names the rules use follow, because they point at them. */
+/* The app's parts (a card, a button, a status) take their look from the
+   design kit: parts.css is written by the build from the catalog's kit
+   (catalog/design-kit/kit.css), and an active kit that covers the app comes
+   with /api/theme.css. Both sit in layers, so what this file says about one
+   place (a button in the menu, focus) comes on top, unless a kit's rule is
+   !important. The rules here say where things sit. */
+@layer base, parts, kit;
 :root {
   --os-bg: #f4f2f7;
   --os-surface: #fefdfe;
@@ -29,10 +36,7 @@
   --os-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --os-font-heading: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --os-font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
-  /* The kernel's own fonts, which no theme sets (not --os-*): the sign-off
-     card, its decision and Settings, Appearance stay readable whatever a
-     theme names (issue #259 review). */
-  --kernel-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* The kernel's own font for code and marks, which no theme sets. */
   --kernel-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   --os-size-xs: 0.8rem;
   --os-size-sm: 0.87rem;
@@ -46,6 +50,10 @@
   --os-space-lg: 24px;
   --os-space-xl: 40px;
   --os-radius: 14px;
+  --os-tracking-heading: -0.025em;
+  --os-radius-field: var(--os-radius-small, calc(var(--os-radius) * 0.65));
+  --os-radius-tag: var(--os-radius-small, calc(var(--os-radius) * 0.43));
+  --os-border-field: var(--field-line, var(--os-border));
   --os-shadow-md: 0 1px 2px rgba(40, 20, 50, 0.06), 0 6px 18px rgba(40, 20, 50, 0.05);
   /* Issue #277: the waiting colour, the strong border, the content panel,
      the primary button (the accent, or "ink": text colour) and the density.
@@ -153,14 +161,19 @@
    longer than its line breaks, so it never widens the page. A word that
    fits stays whole. */
 body { margin: 0; background: var(--bg); color: var(--fg); font-size: calc(var(--os-size-base) * 0.875); line-height: 1.5; -webkit-font-smoothing: antialiased; letter-spacing: var(--os-tracking-body, -0.006em); font-variant-numeric: var(--os-numbers, normal); overflow-wrap: break-word; }
-a { color: var(--accent); text-underline-offset: 0.15em; }
+a { text-underline-offset: 0.15em; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-h1, h2, h3, h4 { line-height: 1.3; font-weight: 600; margin: 0 0 0.6em; font-family: var(--os-font-heading); letter-spacing: var(--os-tracking-heading, -0.025em); }
+h1, h2, h3, h4 { margin: 0 0 0.6em; }
+@layer base {
+  a { color: var(--accent); }
+  h1, h2, h3, h4 { line-height: 1.3; font-weight: 600; font-family: var(--os-font-heading); letter-spacing: -0.025em; }
+  input, select, textarea, button { font: inherit; color: inherit; }
+}
 /* A page heading may carry typed text (a contact's name, a record's): a
    word longer than the line breaks, so it never widens the page. */
-h1 { font-size: var(--os-size-xxl); line-height: 1.25; letter-spacing: var(--os-tracking-heading, -0.025em); text-wrap: balance; margin-bottom: 0.2em; overflow-wrap: anywhere; }
-h2 { font-size: var(--os-size-lg); line-height: 1.4; margin-top: 1.6em; }
+h1 { text-wrap: balance; margin-bottom: 0.2em; overflow-wrap: anywhere; }
+h2 { margin-top: 1.6em; }
 h3 { font-size: 0.95rem; }
 h4 { font-size: 0.95rem; }
 p { margin: 0 0 0.75em; }
@@ -178,7 +191,7 @@ main > .notice { margin: 16px; padding: 12px 14px 12px 42px; }
 h1 + p.muted, .plugin-head + p.muted { font-size: 1rem; margin-bottom: var(--gap); }
 h1 + :not(p, .card-grid, .tabs) { margin-top: 20px; }
 .muted { color: var(--muted); }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--pad); margin: 0 0 var(--gap); box-shadow: var(--shadow); }
+.card { margin: 0 0 var(--gap); }
 .card .card { box-shadow: none; margin-bottom: 16px; }
 .card > :first-child, .component > :first-child { margin-top: 0; }
 .card > :last-child { margin-bottom: 0; }
@@ -186,10 +199,8 @@ h1 + :not(p, .card-grid, .tabs) { margin-top: 20px; }
 .components > .component { margin: 0; min-width: 0; }
 .components > .component:has(.kanban), .components > .component:has(.table) { grid-column: 1 / -1; }
 .plugin-head { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: baseline; }
-.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 0.75rem 0 var(--gap); overflow-x: auto; }
-.tab { display: inline-flex; align-items: center; flex: none; min-height: var(--row); padding: 0 12px; text-decoration: none; white-space: nowrap; color: var(--muted); }
-.tab:hover { color: var(--fg); }
-.tab.active { color: var(--fg); font-weight: 600; box-shadow: inset 0 -3px 0 var(--accent); }
+.tabs { display: flex; margin: 0.75rem 0 var(--gap); overflow-x: auto; }
+.tab { display: inline-flex; align-items: center; flex: none; min-height: var(--row); text-decoration: none; white-space: nowrap; }
 .field { display: grid; gap: 4px; margin-bottom: 16px; max-width: 420px; }
 .decision .field { max-width: none; }
 form { margin: 0 0 16px; }
@@ -207,7 +218,6 @@ fieldset.field > legend { padding: 0; font-weight: 500; font-size: 0.93rem; }
 /* A line that opens what most people never need (common.ts Folds); with
    .ask, a button that opens a form. */
 .fold { margin: 0 0 12px; max-width: 72ch; }
-.fold > summary { color: var(--muted); font-weight: 500; }
 .fold[open] > summary { color: var(--fg); margin-bottom: 10px; }
 .fold.ask > summary { display: inline-flex; align-items: center; min-height: var(--os-row-button); padding: 0 14px; border: 1px solid var(--field-line, var(--line)); border-radius: var(--os-radius-small, 9px); background: var(--card); color: var(--fg); list-style: none; }
 .fold.ask > summary::-webkit-details-marker { display: none; }
@@ -224,38 +234,27 @@ fieldset.field > legend { padding: 0; font-weight: 500; font-size: 0.93rem; }
 .searchbar > form { flex: 0 1 420px; margin: 0; }
 .searchbar .field { margin: 0; }
 .searchbar input { min-height: var(--os-row-button); }
-input, select, textarea, button { font: inherit; color: inherit; }
-input, select, textarea { min-height: var(--os-row-input); padding: 6px 10px; border: 1px solid var(--field-line, var(--line)); border-radius: var(--os-radius-small, 9px); background: var(--card); width: 100%; }
-input:hover, select:hover, textarea:hover { border-color: var(--fg); }
-input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-radius: var(--os-radius-small, 9px); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input, select, textarea { min-height: var(--os-row-input); width: 100%; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; min-height: 0; padding: 0; accent-color: var(--accent); }
 input[type="file"] { padding: 6px; }
 .field.check input { width: 20px; }
-button, a.button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--os-row-button); padding: 0 14px; border: 1px solid var(--field-line, var(--line)); border-radius: var(--os-radius-small, 9px); background: var(--card); color: var(--fg); font-weight: 500; text-decoration: none; cursor: pointer; }
+button, a.button { display: inline-flex; align-items: center; justify-content: center; min-height: var(--os-row-button); text-decoration: none; cursor: pointer; }
 a.button.small, button.small { min-height: min(34px, calc(var(--os-row-button) - 4px)); padding: 0 10px; font-size: 0.93em; }
-button:focus-visible { border-radius: var(--os-radius-small, 9px); }
-button:hover, a.button:hover { background: var(--fill); border-color: var(--edge); }
 button:active { transform: translateY(1px); }
-button.primary, a.button.primary { background: var(--os-primary); border-color: var(--os-primary); color: var(--os-on-primary); font-weight: 500; }
+button.primary, a.button.primary { background: var(--os-primary); border-color: var(--os-primary); color: var(--os-on-primary); }
 button.primary:hover, a.button.primary:hover { background: color-mix(in srgb, var(--os-primary) 86%, var(--primary-mix, var(--fg))); border-color: var(--fg); }
-button.danger { color: var(--bad); border-color: var(--bad); }
-button.danger:hover { background: var(--bad-bg); border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
 button:disabled, button.primary:disabled, button.danger:disabled { background: var(--fill); border-color: var(--line); border-style: dashed; color: var(--muted); cursor: not-allowed; transform: none; box-shadow: none; }
 .req { color: var(--bad); font-weight: 700; }
 /* Notices: a bar on the left and a drawn mark, so the kind does not rest on
    colour. Plain is a bar only, ok a tick, error a cross. */
-.notice { position: relative; padding: 12px 14px; border-radius: var(--radius-s); margin: 0.75rem 0; border: 1px solid var(--line); border-left: 5px solid var(--edge); background: var(--fill); }
+.notice { position: relative; margin: 0.75rem 0; }
 .notice.ok, .notice.error { padding-left: 42px; }
-.notice.ok { border-color: var(--ok); background: var(--ok-bg); color: var(--fg); }
-.notice.warn { border-color: var(--warn); background: var(--warn-bg); color: var(--fg); }
 /* A theme's sample on the install card (issue #259): light and dark side by side. */
-.approval-line, .decision, #appearance, .approval-line :is(h1, h2, h3, h4, button, input, select, textarea), .decision :is(button, input, select, textarea), #appearance :is(h1, h2, h3, button, select) { font-family: var(--kernel-font); letter-spacing: normal; font-variant-numeric: normal; }
-.approval-line :is(code, pre, kbd), #appearance code { font-family: var(--kernel-mono); }
 .theme-logo { display: inline-block; max-height: 48px; max-width: 200px; vertical-align: middle; }
 .theme-sample { display: block; width: 100%; height: 360px; border: 1px solid var(--line); border-radius: var(--radius-s); }
 .side-brand .logo { max-width: 160px; max-height: 48px; object-fit: contain; margin-bottom: 6px; }
-.notice.error { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
 .notice.ok::before { content: ""; position: absolute; left: 16px; top: 15px; width: 7px; height: 13px; border: solid var(--ok); border-width: 0 3px 3px 0; transform: rotate(45deg); }
 .notice.error::before { content: ""; position: absolute; left: 12px; top: 14px; width: 18px; height: 18px; transform: rotate(45deg); background: linear-gradient(var(--bad), var(--bad)) center / 100% 3px no-repeat, linear-gradient(var(--bad), var(--bad)) center / 3px 100% no-repeat; }
 .notice ul { margin: 0.25rem 0 0; padding-left: 1.2rem; }
@@ -268,20 +267,20 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
    scrolls instead. By its own content a cell is at most about 32 characters
    wide: only a word longer than that is broken. A badge never wraps, so the
    cell that holds one is as wide as the badge. */
-.table-card { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 0 var(--gap); }
+.table-card { overflow-x: auto; padding: 0; margin: 0 0 var(--gap); }
 .card .table-card, .plugin-text .table-card { box-shadow: none; border-radius: var(--radius-s); margin-bottom: 12px; }
-.table-card table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.table-card table { width: 100%; min-width: 640px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .card .table-card table { min-width: 420px; }
 .approval .table-card table { min-width: 0; }
-.table-card th, .table-card td { text-align: left; padding: calc(var(--os-cell-pad) + 2px) 16px; border-bottom: 1px solid var(--line); vertical-align: top; max-width: calc(32ch + 2 * var(--pad)); overflow-wrap: break-word; }
+.table-card th, .table-card td { text-align: left; vertical-align: top; max-width: calc(32ch + 2 * var(--pad)); overflow-wrap: break-word; }
 .table-card td:has(.badge) { max-width: none; }
 /* A confirm step in a cell keeps room for its sentence. Without it a table
    that is squeezed gives the step a column as narrow as its longest word. */
 .table-card .confirm { min-width: 16rem; }
-.table-card thead th { overflow-wrap: normal; font-size: 0.75rem; font-weight: 500; color: var(--muted); background: color-mix(in srgb, var(--fill) 40%, var(--card)); }
+.table-card thead th { overflow-wrap: normal; }
 .table-card tbody tr:hover > * { background: color-mix(in srgb, var(--fill) 35%, transparent); }
 .table-card tbody tr:last-child > * { border-bottom: 0; }
-.table-card tbody th, .table-card tbody td:first-child { font-weight: 500; }
+.table-card tbody td:first-child { font-weight: 500; }
 /* A row heading that is a link to the row's own page (a name in the People
    list) reads as the name: the ink colour and the heading's weight. It is
    underlined when pointed at and on keyboard focus. */
@@ -293,16 +292,9 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 /* Badges: each state has its own mark as well as its own words. Waiting is a
    ring, approved a tick, rejected a cross, expired a bar, changes requested a
    diamond. */
-.badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: var(--os-radius-small, 6px); background: var(--fill); font-size: 0.8rem; font-weight: 500; line-height: 20px; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; white-space: nowrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
-/* Issue #280: a 6 px dot and the state's words on a soft tint; the words
-   say the state, so it never rests on colour. */
-.badge[class*="state-"]::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.state-pending { color: var(--warn); background: var(--warn-bg); }
-.state-approved { color: var(--ok); background: var(--ok-bg); }
-.state-rejected, .state-expired { color: var(--bad); background: var(--bad-bg); }
-.state-changes_requested { color: var(--fg); background: var(--fill); }
-.stat-value { font-size: 1.8rem; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; margin: 0.25rem 0 0.25rem; overflow-wrap: anywhere; }
+.stat-value { letter-spacing: -0.01em; margin: 0.25rem 0 0.25rem; overflow-wrap: anywhere; }
 .stat-note { display: block; font-size: 0.8rem; line-height: 1.3; overflow-wrap: anywhere; }
 /* A board (issue #280): lanes side by side that never wrap (the board
    scrolls sideways), with no fill of their own. */
@@ -318,7 +310,7 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .lane ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .thing-cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); }
 .thing-card dl.meta { margin: 0; }
-.kanban-card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 6px; box-shadow: var(--shadow); transition: transform 0.15s, box-shadow 0.15s; }
+.kanban-card { position: relative; padding: 12px; display: grid; gap: 6px; transition: transform 0.15s, box-shadow 0.15s; }
 .kanban-card:hover { transform: translateY(-1px); border-color: var(--edge); }
 /* The name's link covers the card, so the whole card opens it; the card's
    own buttons sit above it. */
@@ -360,11 +352,7 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 .panel-body > .plugin-text:first-child { margin-top: 4px; }
 /* Plugin text inside a kernel line, such as a send's kind and item name in its headline. */
 .plugin-text.inline { display: inline; padding: 0 4px; margin: 0; border-width: 1px; border-radius: 4px; }
-/* Issue #331: the card fields a kind declares, on an approval's closed line. */
-.line-fields { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0 0; font-size: 0.9em; }
-.line-fields dt { font-weight: 600; }
-.line-fields dd { margin: 0; overflow-wrap: anywhere; }
-.email-frame.large { height: min(75vh, 760px); min-height: 480px; }
+.email-frame.large { height: min(50vh, 520px); min-height: 320px; }
 /* Summary, Section and field groups (plugin pages, a kind's screen). */
 .components > .summary, .components > .section { grid-column: 1 / -1; }
 /* Issue #266: a component waiting for its data; a table or a board takes the full width. */
@@ -378,8 +366,7 @@ button:disabled, button.primary:disabled, button.danger:disabled { background: v
 details.group { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 2px 12px; margin: 10px 0; }
 details.group[open] { padding-bottom: 12px; }
 details.group > summary { font-weight: 600; }
-.meta { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); gap: 6px 18px; margin: 12px 0; font-size: 0.95rem; }
-.meta dt { color: var(--muted); }
+.meta { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); margin: 12px 0; }
 .meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; background: color-mix(in srgb, var(--fill) 55%, var(--card)); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 10px 12px; margin: 6px 0; }
 pre.diff { white-space: pre; overflow-x: auto; font-size: 0.85rem; background: var(--card); }
@@ -396,6 +383,55 @@ pre.diff .skip { color: var(--muted); }
 .asset.thumb { display: block; max-width: 10rem; max-height: 7.5rem; }
 .decision { border-top: 1px solid var(--line); margin-top: var(--pad); padding-top: 16px; display: grid; gap: 10px; }
 .buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+/* Sign in, and the pages before it: one card in the middle. */
+.signin { display: grid; gap: 14px; max-width: 420px; margin: 6vh auto 0; }
+.signin > * { margin: 0; }
+.signin-card > * { margin: 0 0 14px; }
+.signin-card > :last-child { margin-bottom: 0; }
+.signin .field { max-width: none; }
+.signin form > button, #signin-providers > button { width: 100%; margin: 0; }
+.signin form > button + button { margin-top: 10px; }
+.signin-or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 0.87rem; }
+.signin-or::before, .signin-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.signin-links { display: grid; gap: 4px; padding: 0 4px; font-size: 0.87rem; color: var(--muted); }
+.signin-links p { margin: 0; }
+/* An approval: the question, a line about it, what is new or risky, what
+   goes out, the buttons, and the rest folded. */
+.approval-line > summary { align-items: baseline; }
+.approval-line > summary > h2 { flex: 1 1 10rem; }
+.approval-line > summary > .badge { order: 2; align-self: flex-start; }
+.approval-line[open] > summary { padding-bottom: 6px; }
+.ask-line { max-width: 72ch; margin: 0 0 14px; color: var(--muted); }
+.ask-risks { max-width: 72ch; margin: 0 0 16px; }
+.ask-risks h3 { margin: 0 0 4px; }
+.ask-risks ul + h3 { margin-top: 12px; }
+.ask-risks ul { margin: 0; padding-left: 20px; }
+.ask-risks .bad { color: var(--bad); font-weight: 500; }
+.approval-body > .decision { margin-bottom: 6px; }
+.decision .fold { margin: 0; }
+.approval-body > .panel { border: 0; border-top: 1px solid var(--line); }
+.approval-body > .panel > summary { color: var(--muted); font-weight: 500; }
+/* A screen an active layout arranges (arrange.ts). */
+.arranged { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
+.arranged > *, .column > *, .arranged .piece > :last-child, .arranged .card > :last-child { margin-bottom: 0; }
+.arranged .piece > :first-child { margin-top: 0; }
+.arranged .card .card, .arranged .card .table-card { box-shadow: none; }
+.columns { display: grid; gap: var(--gap); align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+.column { display: grid; gap: var(--gap); min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.arranged.width-narrow { max-width: 460px; }
+.arranged.width-wide { max-width: none; }
+.arranged.centered { margin-inline: auto; }
+.arranged.centered:not(.width-narrow, .width-wide) { max-width: 760px; }
+@media (min-width: 900px) {
+  .columns-2.wide-0 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .columns-2.wide-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .columns-3.wide-0 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .columns-3.wide-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
+  .columns-3.wide-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
+}
+.piece-lines { min-width: 0; }
+.line-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lines-own { display: contents; }
 /* The Plugins page as app tiles (issue #270): the icon, the name under it,
    the version and a badge. At least 128 px icons; three across on a phone
    (below), where the icon takes its column's width. */
@@ -426,13 +462,10 @@ pre.diff .skip { color: var(--muted); }
 .plugin-about ul { padding-left: 18px; }
 .plugin-about form, .plugin-about > div { margin-top: 10px; }
 .plugin-about button { min-height: 34px; padding: 0 10px; font-size: 0.9rem; }
-.tone-ok { color: var(--ok); background: var(--ok-bg); }
-.tone-bad { color: var(--bad); background: var(--bad-bg); }
 .table-card tbody th { text-align: left; }
 .table-card th p { margin: 2px 0 0; font-weight: 400; font-size: 0.87rem; }
 .table-card th form.inline { margin: 6px 0 0; }
 /* Empty states. */
-.empty { padding: calc(var(--pad) * 2); }
 p.empty { margin: 0 0 var(--gap); }
 .card.dashed { border-style: dashed; box-shadow: none; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .card.dashed > * { margin: 0; }
@@ -511,11 +544,8 @@ details.more > summary::-webkit-details-marker { display: none; }
 .row-activity { font-size: 0.85rem; color: var(--muted); overflow-wrap: anywhere; }
 .row-activity:empty { display: none; }
 .row-activity.failed, .bad { color: var(--bad); }
-.state { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
-.state::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.state { display: inline-flex; align-items: center; }
 .state.running::before, .state.queued::before { animation: os-pulse 1.4s ease-in-out infinite; }
-.state.failed { color: var(--bad); }
-.state.done { color: var(--ok); }
 button[aria-busy="true"] { cursor: progress; }
 #activity-notices .notice p { margin: 0.25rem 0 0; }
 .who { margin-top: auto; padding: 12px 10px 0; border-top: 1px solid var(--line); font-size: 0.87rem; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
@@ -571,7 +601,7 @@ kbd + kbd { margin-left: 3px; }
 .card-grid .card > small.muted, .card-grid .plugin-text > small.muted { font-weight: 600; font-size: 0.87rem; }
 /* What waits: one card. A heading row with the number, the waiting items,
    then the way into the inbox. */
-.home-wait { grid-column: span 4; grid-row: span 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.home-wait { grid-column: span 4; grid-row: span 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 0; }
 .home-wait > #home-waiting { display: contents; }
 .home-wait #home-waiting > small { grid-column: 1; grid-row: 1; padding: var(--pad); font-size: 1.07rem; color: var(--fg); }
 .home-wait #home-waiting > .stat-value { grid-column: 2; grid-row: 1; margin: 0 var(--pad); min-width: 28px; padding: 1px 10px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); font-size: 0.87rem; line-height: 22px; text-align: center; letter-spacing: 0; }
@@ -644,6 +674,8 @@ time { white-space: nowrap; }
 .experience-strip { position: relative; z-index: 1; margin: 0; padding: 6px 10px; font-size: 0.85rem; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-bottom: 0; border-radius: 6px 6px 0 0; }
 .experience-frame { position: static; display: block; width: 100%; height: calc(100vh - 220px); min-height: 360px; border: 1px solid var(--line); border-radius: 0 0 6px 6px; background: var(--card); }
 .experience-modes { margin: 0.5rem 0; }
+.kit-sample { display: block; width: 100%; height: calc(100vh - 220px); min-height: 420px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+#app .account:has(> .kit-sample) { max-width: none; }
 .preview-frame { display: block; width: 100%; height: calc(100vh - 140px); min-height: 420px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 @media (max-width: 800px) {
   .preview-frame { height: calc(100vh - 110px); }
@@ -661,8 +693,7 @@ time { white-space: nowrap; }
 .stats, .summary .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 12px 18px; margin: 0 0 var(--os-space-md); }
 .stats { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--card); }
 .stats > div, .summary .facts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; min-width: 0; }
-.stats dt { color: var(--muted); font-size: 0.8rem; }
-.stats dd { margin: 0 0 2px; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stats dd { margin: 0 0 2px; overflow-wrap: anywhere; }
 .summary .facts dd { margin: 0 0 2px; font-variant-numeric: tabular-nums; }
 .store-form label { display: grid; gap: 4px; max-width: 420px; margin: 0 0 14px; font-weight: 500; }
 .store-form label > :is(input, select, textarea) { font-weight: 400; }

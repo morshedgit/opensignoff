@@ -14,6 +14,10 @@ writeContractTextModule();
 // The catalog as data for the Worker (scripts/catalog.ts, issue #343).
 const { writeCatalogModule } = await import("./catalog.ts");
 writeCatalogModule();
+// The app's own parts, from the catalog's design kit: one source for how a
+// card or a button looks (scripts/app-parts.ts).
+const { writeAppParts } = await import("./app-parts.ts");
+writeAppParts();
 const { build } = await import("astro");
 const root = new URL("..", import.meta.url);
 // Issue #374: a clean dist/, so no file from an earlier layout (dist/index.html,

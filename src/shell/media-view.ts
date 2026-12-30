@@ -30,6 +30,7 @@ import { placeholder, thumb } from "./media-parts.ts";
 import { pluginLabel } from "./names.ts";
 import { storeHref } from "./store-view.ts";
 import { h, hOn, type FormFiles, type FormValues, type VNode } from "./vdom.ts";
+import { lines, screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type MediaOptions = {
@@ -174,14 +175,12 @@ export class MediaView {
     const mounts = await this.#loadMounts();
     const grid = await this.#grid();
     const details = selected ? await this.#details(me, selected) : null;
-    return h(
-      "section",
-      { class: "media" },
-      h("header", { class: "page-head" }, h("h1", {}, "Media"), null),
-      h("p", { class: "muted" }, "The files of this workspace: images, PDFs and text files. A file becomes public on your site only when an approved page or email uses it."),
-      this.#statusBox(),
-      writable ? this.#uploadForm() : null,
-      h(
+    return screen("media", { class: "media" }, {
+      title: h("header", { class: "page-head" }, h("h1", {}, "Media"), null),
+      intro: h("p", { class: "muted" }, "The files of this workspace: images, PDFs and text files. A file becomes public on your site only when an approved page or email uses it."),
+      _status: this.#statusBox(),
+      upload: writable ? this.#uploadForm() : null,
+      filters: h(
         "div",
         { class: "searchbar media-filters" },
         h("div", { class: "segs", id: "media-types", role: "group", "aria-label": "Show files of a type" }, MEDIA_TYPES.map((t) => hOn("button", { type: "button", id: `media-type-${t.id || "all"}`, class: this.#type === t.id ? "seg on" : "seg", "aria-pressed": this.#type === t.id ? "true" : "false" }, { click: () => this.setType(t.id) }, t.label))),
@@ -198,8 +197,8 @@ export class MediaView {
           );
         }),
       ),
-      h("div", { class: selected ? "media-body with-details" : "media-body" }, grid, details),
-    );
+      files: h("div", { class: selected ? "media-body with-details" : "media-body" }, grid, details),
+    });
   }
 
   #statusBox(): VNode | null {
@@ -247,7 +246,7 @@ export class MediaView {
     return h(
       "div",
       { id: "media-grid" },
-      h(
+      lines("media", "files", l.files.map((f) => ({ title: one(f.name), text: [`${TYPE_WORD[f.contentType]?.split(" ")[0] ?? "File"}, ${sizeText(f.size)}`, f.missing ? ". Missing: not in the backup" : null, f.id === selected ? ". Open now" : null], tone: f.missing ? "bad" : undefined, href: mediaHref(f.id), picture: RASTER.test(f.contentType) && !f.missing ? thumb(f.id, "", "media-thumb") : placeholder(TYPE_ICON[f.contentType] ?? "pen", TYPE_WORD[f.contentType] ?? "A file", "media-thumb empty"), actions: this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null })), h(
         "ul",
         { class: "media-grid" },
         l.files.map((f) =>
@@ -267,7 +266,7 @@ export class MediaView {
             this.#me && this.#mounts ? this.#actions.menu(this.#mounts.actions, this.#me, tileTarget(f.id)) : null,
           ),
         ),
-      ),
+      )),
       l.error ? errorBox("Could not load more files.", l.error) : null,
       l.next ? hOn("button", { type: "button", class: "small", id: "media-more" }, { click: () => this.more(), busy: "Loading…" }, "Show more") : null,
     );

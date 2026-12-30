@@ -12,6 +12,7 @@ import { formatValue, plain, toText } from "./format.ts";
 import { checkUi, type ViewDef, type ApprovalCardDef, type CheckedComponent, type CheckedPage, type DataTableDef, type FormDef, type FormField, type KanbanDef, type SectionDef, type StatCardDef, type SummaryDef } from "./ui.ts";
 import { reveal } from "./visible.ts";
 import { h, hOn, type FormFiles, type FormValues, type VNode, previewFrame } from "./vdom.ts";
+import { lines, screen } from "./arrange.ts";
 import type { FormatOptions } from "./format.ts";
 
 // How many of the newest log lines the plugin's About panel shows.
@@ -138,19 +139,18 @@ export class PluginView {
     // What it does and whether it works; the rest is folded below.
     const { node: keys, missing } = owner ? await this.#keys() : { node: null, missing: null };
     const state = owner ? await this.#state(missing) : null;
-    const header = [
-      h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), state),
-      plugin.description ? h("p", { class: "muted", id: "plugin-description" }, firstSentence(plugin.description)) : null,
-    ];
+    const title =
+      h("header", { class: "plugin-head" }, pluginIcon(plugin, "head"), h("h1", {}, plugin.displayName), state);
+    const said = plugin.description ? h("p", { class: "muted", id: "plugin-description" }, firstSentence(plugin.description)) : null;
     const about = await this.#about(me);
     if (!checked.ok) {
-      return h("section", { class: "plugin" }, header, keys, about, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
+      return h("section", { class: "plugin" }, title, said, keys, about, errorBox("This plugin's ui.json is not valid, so nothing is shown.", checked.problems));
     }
     // Issue #287: these pages manage the plugin itself and are tabs on its own
     // screen. A page with a menu shows content: it is only in the menu.
     const own = checked.pages.filter((p) => !p.menu);
     const page = own.find((p) => p.id === pageId) ?? own[0];
-    if (!page) return h("section", { class: "plugin" }, header, await this.#places(checked.pages), keys ?? h("p", { class: "muted" }, "This plugin has nothing to set up."), about);
+    if (!page) return screen("plugin", { class: "plugin" }, { title, about: said, places: await this.#places(checked.pages), setup: keys ?? h("p", { class: "muted" }, "This plugin has nothing to set up."), manage: about });
     // One page needs no tab to itself.
     const tabs =
       own.length > 1
@@ -160,7 +160,7 @@ export class PluginView {
             own.map((p) => h("a", { href: pageHref(plugin.name, p.id), class: p.id === page.id ? "tab active" : "tab", "aria-current": p.id === page.id ? "page" : null }, p.title)),
           )
         : null;
-    return h("section", { class: "plugin" }, header, tabs, own.length > 1 ? h("h2", {}, page.title) : null, await this.#renderComponents(page), keys, about);
+    return screen("plugin", { class: "plugin" }, { title, about: said, tabs, page: [own.length > 1 ? h("h2", {}, page.title) : null, await this.#renderComponents(page)], setup: keys, manage: about });
   }
 
   // Where in the menu its things are.
@@ -171,7 +171,7 @@ export class PluginView {
       .then((all) => all.filter((k) => k.owner === plugin.name && k.menu))
       .catch(() => []);
     const links = [...kinds.map((k) => ({ href: `#/store/${encodeURIComponent(k.name)}`, label: k.plural })), ...pages.filter((p) => p.menu).map((p) => ({ href: `#/page/${plugin.name}/${encodeURIComponent(p.id)}`, label: p.title }))];
-    return links.length ? h("p", { class: "buttons", id: "plugin-places" }, links.map((l) => h("a", { class: "button", href: l.href }, `Open ${reveal(l.label, { newlines: false })}`))) : null;
+    return links.length ? lines("plugin", "places", links.map((l) => ({ title: reveal(l.label, { newlines: false }), href: l.href })), h("p", { class: "buttons", id: "plugin-places" }, links.map((l) => h("a", { class: "button", href: l.href }, `Open ${reveal(l.label, { newlines: false })}`)))) : null;
   }
 
   // Working, failing, missing a key or an update waiting.

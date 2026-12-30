@@ -118,17 +118,19 @@ describe("the Home layout", () => {
       "ui.json": JSON.stringify({ contractVersion: "0.7", pages: [{ id: "p", title: "P", components: ["one", "two", "three"].map((id) => ({ type: "StatCard", id, label: id, source: "count", field: "n", home: true })) }] }),
       "worker.ts": "export default { actions: { async count() { return { n: 1 }; } } };",
     };
-    const cards = async (extra: Bundle[]) => {
+    const cards = async (extra: Bundle[], plain = false) => {
       const kernel = await createFakeKernel({ seed: false, role: "owner" });
       kernel.installInline(stats, { count: () => ({ n: 1 }) });
       for (const b of extra) kernel.installInline(b, {});
-      const home = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}).render(parseHash("#/"));
+      const home = await new Shell(httpClient("http://kernel.test/api", kernel.fetch), () => {}, undefined, { plain }).render(parseHash("#/"));
       return findAll(home, (e) => /^home-/.test(e.attrs.id ?? "")).map((e) => e.attrs.id);
     };
     assert.deepEqual((await cards([])).filter((id) => id.startsWith("home-card-")), ["home-card-stats-one", "home-card-stats-two", "home-card-stats-three"]);
     const laid = await cards([layoutPlugin({ home: ["stats.three", "stats.one"] })]);
     assert.deepEqual(laid.filter((id) => id.startsWith("home-card-")), ["home-card-stats-three", "home-card-stats-one"]);
     assert.ok(laid.indexOf("home-waiting") < laid.indexOf("home-card-stats-three"), laid.join());
+    // /?plain: as if no layout were active.
+    assert.deepEqual(await cards([layoutPlugin({ home: ["stats.three"] })], true), await cards([]));
   });
 });
 
@@ -203,10 +205,18 @@ describe("the install card and Settings, Appearance", () => {
     assert.throws(() => previewFrame("/api/theme/sample?t=a&b=c", "t", "c"), /only show/);
   });
 
-  test("a low-contrast theme's card says the validator refused it and draws no sample", () => {
-    const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "#dddddd" } } };
+  test("the card of a design that covers the app says so, and how to open the app without it", () => {
+    const b: Bundle = { ...themeBundle(undefined as never), "kit.css": ".kit-a{color:red}" };
+    b["manifest.json"] = JSON.stringify({ ...JSON.parse(b["manifest.json"]), kit: "app" });
+    const text = textContent(byId(bundleView(null, b), "bundle-kit"));
+    assert.match(text, /every screen, approvals and sign-in included.*open the app with \/\?plain/);
+    assert.doesNotMatch(text, /\$\{/);
+  });
+
+  test("a theme with a wrong value: its card says the validator refused it and draws no sample", () => {
+    const low = { ...OCEAN, colors: { ...OCEAN.colors, light: { ...OCEAN.colors.light, text: "red" } } };
     const card = bundleView(null, themeBundle(low));
-    assert.match(textContent(card), /manifest\.theme-contrast/);
+    assert.match(textContent(card), /schema\./);
     assert.equal(findAll(byId(card, "bundle-theme"), (e) => e.tag === "iframe").length, 0);
   });
 
@@ -366,10 +376,12 @@ describe("the app's stylesheet", () => {
     assert.match(css, /\.ni, \.gh \{[^}]*min-height: var\(--os-row-menu\)/);
     assert.match(css, /button, a\.button \{[^}]*min-height: var\(--os-row-button\)/);
     assert.match(css, /input, select, textarea \{[^}]*min-height: var\(--os-row-input\)/);
-    assert.match(css, /\.table-card th, \.table-card td \{[^}]*padding: calc\(var\(--os-cell-pad\) \+ 2px\) 16px/);
+    const parts = readFileSync(new URL("../src/styles/parts.css", import.meta.url), "utf8");
+    assert.match(parts, /\.kit-table th, \.kit-table td \{[^}]*padding: calc\(var\(--os-cell-pad\) \+ 2px\) 16px/);
     assert.match(css, /\.col \{[^}]*background: var\(--canvas-bg, var\(--os-canvas\)\)/);
     assert.match(css, /body \{[^}]*letter-spacing: var\(--os-tracking-body, -0\.006em\); font-variant-numeric: var\(--os-numbers, normal\);/);
-    assert.match(css, /\.badge \{[^}]*border-radius: var\(--os-radius-small, 6px\)/);
+    assert.match(parts, /\.kit-status \{[^}]*border-radius: var\(--os-radius-tag\)/);
+    assert.match(css, /--os-radius-tag: var\(--os-radius-small, /);
   });
 
   test("an update that adds a website an Owner names says so as a new permission", () => {

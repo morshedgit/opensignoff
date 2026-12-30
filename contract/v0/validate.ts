@@ -21,6 +21,7 @@ import { unsupportedKeywords, validateSchema, type JsonSchema } from "./jsonsche
 import { hasHidden, HIDDEN_CLASS } from "./hidden.ts";
 import { fixedStyles, themeProblems, type LayoutDecl, type ListView, type ThemeDecl } from "./theme.ts";
 import { ICON_FILES, iconProblems } from "./icon.ts";
+import { screenProblems } from "./screens.ts";
 import { eventDataDeclProblem, ownValuesProblem, type EventDataDecl } from "./event-data.ts";
 
 // The one contract version this validator (and the kernel that embeds it)
@@ -179,7 +180,7 @@ export type Manifest = {
   layout?: LayoutDecl;
   // The bundle is a design kit: kit.css, given to every plugin's cards,
   // Views and frames (worker/kernel/appearance.ts).
-  kit?: true;
+  kit?: true | "app";
   // Issue #296: the plugin's own script on core screens.
   experiences?: ExperienceDecl[];
   // Issue #349: the other plugins it works with, and their kinds and events
@@ -223,6 +224,9 @@ export const EXPERIENCE_MOUNT_SCOPE: Record<ExperienceMount, string | null> = {
 };
 // A design kit's stylesheet (manifest kit).
 export const KIT_FILE = "kit.css";
+// An example of each of a kit's parts, for the Components page (optional).
+export const KIT_PARTS_FILE = "parts.json";
+export type KitPart = { name: string; title: string; use?: string; for?: "items"; html: string };
 export const experienceFile = (id: string): string => `experiences/${id}.js`;
 // Issue #324: titles an experience may not take, in any case: the names of
 // the app's own detail tab and list view mode.
@@ -248,7 +252,7 @@ export const experienceKind = (plugin: string, kind: string): string => (kind.in
 // in the workspace's files (an image, a PDF or a text file).
 export type StoreFieldType = "text" | "longtext" | "html" | "json" | "number" | "boolean" | "choice" | "date" | "link" | "image" | "file";
 export type StoreFieldDecl = { name: string; title: string; type: StoreFieldType; description?: string; required?: boolean; max?: number; min?: number; options?: string[]; to?: string };
-export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; stats?: string[]; menu?: MenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
+export type StoreKindDecl = { name: string; title: string; plural: string; description?: string; stats?: string[]; menu?: KindMenuDecl; list?: ListDecl; approval?: ApprovalDecl; detail?: DetailDecl; fields: StoreFieldDecl[] };
 // Items of the kind need a sign-off before anything is sent under them
 // (docs/store.md section 9). Exactly one of audience and on.
 // `sender` (issue #258): one of the kind's text fields, holding the address
@@ -301,6 +305,8 @@ export type EmittedEventDecl = { type: string; description?: string; payloadSche
 export type StoreDecl = { kinds: StoreKindDecl[] };
 // Where the app lists a kind or a ui.json page (docs/shell.md section 1).
 export type MenuDecl = { section: string; order?: number };
+// `under`: a tab on the list of another of the plugin's kinds.
+export type KindMenuDecl = MenuDecl & { under?: string };
 // What a kind's list shows besides the name (docs/store.md section 1).
 // `view` (issue #259): table (the default), board (lanes by `status`) or cards.
 // Issue #288 (added since 0.7): `cover`, an image field shown at the top of
@@ -570,8 +576,8 @@ export function validateBundle(files: Bundle): BundleReport {
       if (!MIGRATION_FILE.test(file)) add("migrations.name", file, "", "migration files are named migrations/NNNN_lowercase_name.sql, for example migrations/0001_init.sql");
     } else if (file.startsWith("experiences/")) {
       if (!EXPERIENCE_FILE.test(file)) add("experience.file", file, "", "experience files are named experiences/<id>.js, after the id of one of the manifest's experiences");
-    } else if (!["manifest.json", "ui.json", "worker.ts", KIT_FILE, ...ICON_FILES].includes(file)) {
-      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql, an optional icon.svg or icon.png, kit.css for a design kit, and experiences/<id>.js for each of the manifest's experiences");
+    } else if (!["manifest.json", "ui.json", "worker.ts", KIT_FILE, KIT_PARTS_FILE, ...ICON_FILES].includes(file)) {
+      add("bundle.unknown-file", file, "", "a v0 bundle holds only manifest.json, ui.json, worker.ts, migrations/NNNN_name.sql, an optional icon.svg or icon.png, kit.css and parts.json for a design kit, and experiences/<id>.js for each of the manifest's experiences");
     }
   }
   if (bytes > MAX_BUNDLE_BYTES) add("bundle.too-large", "", "", `bundle is ${bytes} bytes; the limit is ${MAX_BUNDLE_BYTES}`);
@@ -602,8 +608,9 @@ export function validateBundle(files: Bundle): BundleReport {
     if (schemaErrors.length === 0 && manifestOk) checkUi(ui as Ui, manifest as Manifest, add);
   }
 
-  // A design kit is kit.css and the manifest's kit: true, both or neither.
-  if (manifestOk && ((manifest as Manifest).kit === true) !== (typeof files[KIT_FILE] === "string")) add("manifest.kit", "manifest.json", "/kit", `a design kit is kit: true in manifest.json and a ${KIT_FILE} file, both or neither`);
+  // A design kit is kit.css and the manifest's kit, both or neither.
+  if (manifestOk && ((manifest as Manifest).kit !== undefined) !== (typeof files[KIT_FILE] === "string")) add("manifest.kit", "manifest.json", "/kit", `a design kit is kit in manifest.json and a ${KIT_FILE} file, both or neither`);
+  if (files[KIT_PARTS_FILE] !== undefined && typeof files[KIT_FILE] !== "string") add("manifest.kit", KIT_PARTS_FILE, "", `${KIT_PARTS_FILE} belongs to a design kit, beside its ${KIT_FILE}`);
   checkMigrations(files, add);
   checkExperienceFiles(files, manifestOk ? (manifest as Manifest) : undefined, add);
   for (const p of iconProblems(files)) add(p.code, p.file, "", p.message);
@@ -1286,6 +1293,8 @@ function checkManifest(m: Manifest, add: Add): void {
     if (m.layout!.lists!.findIndex((o) => o.kind === l.kind) !== i) add("manifest.layout", F, `/layout/lists/${i}/kind`, `${l.kind} is listed twice`);
   });
 
+  if (m.layout?.screens !== undefined) for (const p of screenProblems(m.layout.screens)) add("manifest.screens", F, `/layout/screens${p.path}`, p.message);
+
   // Issue #296: experience frames. Ids are unique, a kind is named exactly
   // where the mount is about a kind, and the mount's read scope is held.
   const ownKinds = new Set((m.store?.kinds ?? []).map((k) => k.name));
@@ -1339,6 +1348,10 @@ function checkStore(m: Manifest, add: Add): void {
       if (problem) add("manifest.menu", "manifest.json", `/store/kinds/${i}/menu/section`, problem);
       const entry = menuEntryProblem(k.menu.section, k.plural);
       if (entry) add("manifest.menu", "manifest.json", `/store/kinds/${i}/plural`, entry);
+      if (k.menu.under !== undefined) {
+        const top = s.kinds.find((x) => x.name === k.menu!.under);
+        if (!top || top === k || !top.menu || top.menu.under !== undefined || top.menu.section !== k.menu.section) add("manifest.menu", "manifest.json", `/store/kinds/${i}/menu/under`, "under names another of this plugin's kinds, with an entry of its own in the same section");
+      }
     }
     // A list names the kind's own fields and the plugin's own actions.
     const l = k.list;

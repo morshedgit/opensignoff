@@ -70,7 +70,7 @@ export async function allKinds(env: KernelEnv, plugins?: Awaited<ReturnType<type
         owner: p.name,
         description: k.description ?? "",
         build: `${p.version} ${p.installedAt}`,
-        ...(k.menu ? { menu: { section: k.menu.section, ...(k.menu.order !== undefined ? { order: k.menu.order } : {}) } } : {}),
+        ...(k.menu ? { menu: { section: k.menu.section, ...(k.menu.order !== undefined ? { order: k.menu.order } : {}), ...(k.menu.under !== undefined ? { under: k.menu.under } : {}) } } : {}),
         ...(list ? { list } : {}),
         ...(detail ? { detail } : {}),
         ...(k.stats ? { stats: k.stats } : {}),

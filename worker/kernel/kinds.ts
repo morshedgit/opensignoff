@@ -36,7 +36,7 @@ export type Kind = {
   // the app keeps a kind's cards for this exact install.
   build: string;
   // Where the app's menu lists it (docs/shell.md section 1).
-  menu?: { section: string; order?: number };
+  menu?: { section: string; order?: number; under?: string };
   // What its list shows besides the name: the plugin's actions resolved to
   // their titles and the roles that may run them (docs/store.md section 1).
   // Issue #288: `cover` (an image field shown at the top of each card),

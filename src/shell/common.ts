@@ -19,6 +19,11 @@ export function timeNode(raw: unknown, format: "date" | "datetime", opts?: Forma
 // more."). Every StatCard reading that result shows it under the figure: the
 // plugin's text, on one line, cut at STAT_NOTE_MAX characters.
 export const STAT_NOTE_MAX = 200;
+// The same note, after a figure on one line.
+export const noted = (obj: Record<string, unknown>): Child[] => {
+  const note = statNote(obj);
+  return note ? [" ", note] : [];
+};
 export function statNote(result: unknown): VNode | null {
   const note = result && typeof result === "object" ? (result as Record<string, unknown>).note : undefined;
   if (typeof note !== "string" || note.trim() === "") return null;

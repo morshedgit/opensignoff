@@ -10,7 +10,8 @@
 import { KernelApiError, type BackupNextPlace, type BackupOverview, type BackupRun, type BackupStopped, type KernelClient, type WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, Folds } from "./common.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
-import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { h, hOn, type FormValues, type Child, type VNode } from "./vdom.ts";
+import { lines, screen } from "./arrange.ts";
 import { reveal } from "./visible.ts";
 
 export type BackupsOptions = {
@@ -96,21 +97,19 @@ export class BackupsView {
     // A run that goes, went wrong or was not a plain backup says something
     // the person came for.
     const told = last !== undefined && (last.kind !== "backup" || last.state !== "done" || last.report?.ok === false || last.report?.restoreRefused !== undefined);
-    return h(
-      "section",
-      { class: "account", id: "backups" },
-      h("h1", {}, "Backups"),
-      h("p", { class: "muted" }, on ? "A copy of everything here, kept somewhere else. Only your key opens it. Connected keys and passwords are never in it: after a restore you set those up again." : "Keep a copy of everything here somewhere else, that only your key opens. Connected keys and passwords are never in it. Three steps, once."),
-      this.#statusAt(undefined),
-      on || v.lastGood || v.missedAt || v.selfCheck || v.runs.some((r) => r.kind === "backup" && r.state === "failed") ? this.#health(v) : null,
-      on ? this.#now(v) : null,
-      this.#key(v, on ? "Key" : "1. Save your key"),
-      this.#destination(v, on ? "Place" : "2. Pick a place"),
-      this.#schedule(v, on ? "Schedule" : "3. Turn it on", on),
-      this.#folds.node("backup-history", told ? "Recent runs and history" : "History", [this.#runs(v), this.#kept(v), this.#changes(v)], { open: told }),
-      this.#folds.node("backup-restore-fold", "Restore a backup", this.#restore(v), { open: this.#confirmOver !== undefined || this.#anyway !== undefined }),
-      this.#vaultKeys(v),
-    );
+    return screen("backups", { class: "account", id: "backups" }, {
+      title: h("h1", {}, "Backups"),
+      intro: h("p", { class: "muted" }, on ? "A copy of everything here, kept somewhere else. Only your key opens it. Connected keys and passwords are never in it: after a restore you set those up again." : "Keep a copy of everything here somewhere else, that only your key opens. Connected keys and passwords are never in it. Three steps, once."),
+      _status: this.#statusAt(undefined),
+      health: on || v.lastGood || v.missedAt || v.selfCheck || v.runs.some((r) => r.kind === "backup" && r.state === "failed") ? this.#health(v) : null,
+      now: on ? this.#now(v) : null,
+      key: this.#key(v, on ? "Key" : "1. Save your key"),
+      place: this.#destination(v, on ? "Place" : "2. Pick a place"),
+      schedule: this.#schedule(v, on ? "Schedule" : "3. Turn it on", on),
+      history: this.#folds.node("backup-history", told ? "Recent runs and history" : "History", [this.#runs(v), this.#kept(v), this.#changes(v)], { open: told }),
+      restore: this.#folds.node("backup-restore-fold", "Restore a backup", this.#restore(v), { open: this.#confirmOver !== undefined || this.#anyway !== undefined }),
+      keys: this.#vaultKeys(v),
+    });
   }
 
   #statusAt(at: Status["at"]): VNode | null {
@@ -356,41 +355,46 @@ export class BackupsView {
   }
 
   #runs(v: BackupOverview): VNode {
+    const state = (r: BackupRun) => (r.state === "running" ? `running (${r.stage})` : r.state === "done" ? (r.report?.ok === false ? "finished with problems" : "done") : "failed");
+    const more = (r: BackupRun): Child[] => [
+      r.kind !== "backup" && r.report ? this.#report(r) : null,
+      // Issue #422: a safety backup whose restore did not start says why.
+      r.kind === "backup" && r.report?.restoreRefused
+        ? h("p", { class: "warn", id: `backup-run-refused-${r.id}` }, `The restore over this workspace did not start, and nothing was removed: ${reveal(r.report.restoreRefused, { newlines: false })}. Run a dry run of the backup again, then restore it.`)
+        : null,
+      r.kind === "restore" && r.state === "failed" && r.safetyBackup
+        ? h(
+            "p",
+            { class: "warn", id: `backup-run-undo-${r.id}` },
+            `This restore over the workspace did not finish. The workspace may be partly emptied or replaced, and withdrawals of consent and deletions on request made since the backup may not be applied again. The safety backup ${r.safetyBackup} holds it as it was: run a dry run of it, then Restore over this workspace with the same key. Until then no other backup can be restored.`,
+          )
+        : null,
+      r.state === "running"
+        ? hOn("form", { class: "form inline", id: `form-backup-stop-${r.id}` }, { submit: () => this.stop(r.id) }, h("button", { type: "submit" }, "Stop"), h("small", { class: "muted" }, "Ends it as failed; a backup's partial files are deleted."))
+        : null,
+    ];
+    const runs = v.runs.slice(0, 10);
     return h(
       "section",
       { id: "backup-runs" },
       h("h3", {}, "Recent runs"),
       v.runs.length
-        ? h(
+        ? lines("backups", "history", runs.map((r) => ({ title: `${KIND_WORDS[r.kind] ?? r.kind} of ${r.backupId}`, text: [state(r), r.kind === "backup" && r.parts ? `, ${r.parts} parts, ${size(r.bytes)}` : "", r.error ? [": ", reveal(r.error, { newlines: false })] : ""], when: this.#when(r.startedAt), tone: r.state === "running" ? "wait" : r.state === "done" && r.report?.ok !== false ? "good" : "bad", id: `backup-run-${r.id}`, actions: more(r) })), h(
             "ul",
             {},
-            v.runs.slice(0, 10).map((r) =>
+            runs.map((r) =>
               h(
                 "li",
                 { id: `backup-run-${r.id}` },
                 `${KIND_WORDS[r.kind] ?? r.kind} of ${r.backupId}, `,
                 this.#when(r.startedAt),
-                `: ${r.state === "running" ? `running (${r.stage})` : r.state === "done" ? (r.report?.ok === false ? "finished with problems" : "done") : "failed"}`,
+                `: ${state(r)}`,
                 r.kind === "backup" && r.parts ? `, ${r.parts} parts, ${size(r.bytes)}` : "",
                 r.error ? [": ", reveal(r.error, { newlines: false })] : "",
-                r.kind !== "backup" && r.report ? this.#report(r) : null,
-                // Issue #422: a safety backup whose restore did not start says why.
-                r.kind === "backup" && r.report?.restoreRefused
-                  ? h("p", { class: "warn", id: `backup-run-refused-${r.id}` }, `The restore over this workspace did not start, and nothing was removed: ${reveal(r.report.restoreRefused, { newlines: false })}. Run a dry run of the backup again, then restore it.`)
-                  : null,
-                r.kind === "restore" && r.state === "failed" && r.safetyBackup
-                  ? h(
-                      "p",
-                      { class: "warn", id: `backup-run-undo-${r.id}` },
-                      `This restore over the workspace did not finish. The workspace may be partly emptied or replaced, and withdrawals of consent and deletions on request made since the backup may not be applied again. The safety backup ${r.safetyBackup} holds it as it was: run a dry run of it, then Restore over this workspace with the same key. Until then no other backup can be restored.`,
-                    )
-                  : null,
-                r.state === "running"
-                  ? hOn("form", { class: "form inline", id: `form-backup-stop-${r.id}` }, { submit: () => this.stop(r.id) }, h("button", { type: "submit" }, "Stop"), h("small", { class: "muted" }, "Ends it as failed; a backup's partial files are deleted."))
-                  : null,
+                more(r),
               ),
             ),
-          )
+          ))
         : h("p", { class: "muted" }, "No runs yet."),
     );
   }
@@ -441,7 +445,7 @@ export class BackupsView {
       "section",
       { id: "backup-list" },
       h("h3", {}, "Backups kept"),
-      v.backups.length ? h("ul", {}, v.backups.map((b) => h("li", {}, `${b.id}, `, this.#when(b.created_at), `, ${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`))) : h("p", { class: "muted" }, "None yet."),
+      v.backups.length ? lines("backups", "history", v.backups.map((b) => ({ title: b.id, text: `${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`, when: this.#when(b.created_at), tone: b.verified === 1 ? "good" : undefined })), h("ul", {}, v.backups.map((b) => h("li", {}, `${b.id}, `, this.#when(b.created_at), `, ${b.trigger}, ${b.parts} parts, ${size(b.bytes)}${b.verified === 1 ? ", checked" : ""}`)))) : h("p", { class: "muted" }, "None yet."),
     );
   }
 
@@ -529,7 +533,7 @@ export class BackupsView {
       "section",
       { id: "backup-changes" },
       h("h3", {}, "Changes"),
-      v.changes.length ? h("ul", {}, v.changes.map((c) => h("li", {}, this.#when(c.at), ": ", reveal(c.what, { newlines: false })))) : h("p", { class: "muted" }, "No changes yet."),
+      v.changes.length ? lines("backups", "history", v.changes.map((c) => ({ title: reveal(c.what, { newlines: false }), when: this.#when(c.at) })), h("ul", {}, v.changes.map((c) => h("li", {}, this.#when(c.at), ": ", reveal(c.what, { newlines: false }))))) : h("p", { class: "muted" }, "No changes yet."),
     );
   }
 

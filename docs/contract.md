@@ -93,10 +93,10 @@ Added since 0.7 (issue #259; `contract/v0/theme.ts` holds the table the validato
 | Key | Values |
 |-----|--------|
 | `colors.light`, `colors.dark` (required) | `background`, `surface`, `text`, `muted`, `accent`, `danger`, `success`, `border`, each an opaque hex colour (`#rgb` or `#rrggbb`) |
-| `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads (weight 400; every visitor's browser then contacts Google, docs/kernel.md section 26). Symbol and redaction fonts (Wingdings, Webdings, Symbol, Flow, Redacted, Libre Barcode) are refused. The sign-off card, its decision and Settings, Appearance keep the app's own fonts |
-| `type` | `xs`, `sm`, `base`, `lg`, `xl`, `xxl`: px or rem, 10 to 64 px |
-| `space` | `xs`, `sm`, `md`, `lg`, `xl`: px or rem, 0 to 48 px |
-| `radius` | px or rem, 0 to 32 px |
+| `fonts` | `body`, `heading`, `mono`: font stacks (family names separated by commas, quoted when they hold spaces, up to 12); `google`: up to 3 Google Fonts family names the app loads (weight 400; every visitor's browser then contacts Google, docs/kernel.md section 26). |
+| `type` | `xs`, `sm`, `base`, `lg`, `xl`, `xxl`: px or rem |
+| `space` | `xs`, `sm`, `md`, `lg`, `xl`: px or rem |
+| `radius` | px or rem |
 | `shadows` | `sm`, `md`, `lg`: up to 3 layers of `x y blur [spread] #colour`, px, the colour with an optional alpha |
 | `logo` | The id of an image in the workspace's files (docs/kernel.md section 25), shown at the top of the menu; it must be an existing PNG, JPEG, GIF, WebP or AVIF file when the install is asked for |
 
@@ -105,20 +105,34 @@ Also optional, added since 0.7 (issue #277):
 | Key | Values | The app uses it for |
 |-----|--------|---------------------|
 | `mode` | `system` (the default), `light`, `dark` | The appearance a person sees until they choose one in Settings, Appearance (remembered per browser) |
-| `colors.<mode>.warning` | hex; must reach AA on `background`, `surface` (and `canvas`) | Waiting and pending badges and counts. Without it: the text colour on a soft amber, as before |
-| `colors.<mode>.canvas` | hex; the text colours and `warning` must reach AA on it | The content panel beside the menu (`--os-canvas`). Without it: no panel is painted, and `--os-canvas` is the surface |
+| `colors.<mode>.warning` | hex; text, so aim for 4.5:1 on `background`, `surface` (and `canvas`) | Waiting and pending badges and counts. Without it: the text colour on a soft amber, as before |
+| `colors.<mode>.canvas` | hex; aim for 4.5:1 for the text colours on it | The content panel beside the menu (`--os-canvas`). Without it: no panel is painted, and `--os-canvas` is the surface |
 | `colors.<mode>.borderStrong` | hex | Input and button borders, and button hover borders. Without it: the plain border, and `muted` for hover (`--os-border-strong`) |
-| `buttons.primary` | `accent` (the default) or `ink` | `ink` fills primary buttons with the text colour, labelled in the background colour; that pair must reach AA |
+| `buttons.primary` | `accent` (the default) or `ink` | `ink` fills primary buttons with the text colour, labelled in the background colour |
 | `density` | `comfortable` (the default) or `compact` | Compact: 32 px menu rows, 34 px buttons, 38 px inputs, 6 px table row padding (comfortable: 44, 44, 40, 10) |
-| `tracking` | `{ heading?, body? }`, em from -0.05 to 0.05 (`-0.02em`) | Letter-spacing of headings and body text |
+| `tracking` | `{ heading?, body? }`, em (`-0.02em`) | Letter-spacing of headings and body text |
 | `numbers` | `proportional` or `tabular` | `font-variant-numeric` app-wide |
-| `radiusSmall` | px or rem, 0 to 32 px | Badges and inputs |
+| `radiusSmall` | px or rem | Badges and inputs |
 
-Contrast: `text`, `muted`, `accent`, `danger` and `success` (and `warning`, when set) must each reach WCAG AA (4.5:1) on `background` and on `surface` (and on `canvas`, when set), in both modes; with `buttons.primary: "ink"`, `background` on `text` must too; and light mode must be a light background with darker text (dark mode the reverse), or the bundle is refused (`manifest.theme-contrast`, naming the colour and the ratio). A value of the wrong type is a schema error or `manifest.theme`.
+A value of the wrong type is a schema error or `manifest.theme`. Whether the text is readable is not checked: aim for a contrast of 4.5:1 (docs/playbooks/change-the-design.md).
 
 The app applies the active theme everywhere, approvals included, as CSS custom properties: `--os-bg`, `--os-surface`, `--os-text`, `--os-muted`, `--os-accent`, `--os-danger`, `--os-success`, `--os-border`, and derived `--os-on-accent` (black or white, whichever reads better on the accent), `--os-accent-soft`, `--os-fill`, `--os-danger-soft`, `--os-success-soft`; `--os-warning`, `--os-warning-soft`, `--os-canvas`, `--os-border-strong`, `--os-primary` and `--os-on-primary` (a primary button and its text); `--os-row-menu`, `--os-row-button`, `--os-row-input`, `--os-cell-pad` (the density); `--os-font`, `--os-font-heading`, `--os-font-mono`; `--os-size-xs` to `--os-size-xxl`; `--os-space-xs` to `--os-space-xl`; `--os-radius`; `--os-shadow-sm`, `-md`, `-lg`. Only when the theme sets them: `--os-tracking-heading`, `--os-tracking-body`, `--os-numbers` and `--os-radius-small` (write `var(--os-tracking-body, normal)`). The same names, with the active theme's values or the app's own, are in every View frame (section 6), dark or light by the theme's `mode` and the device.
 
 `layout` is data the app draws: `sections: [{ name, icon? }]`, the menu's plugin areas in this order (an `icon` is one of the app's own: `mega`, `tag`, `target`, `bars`, `search`, `pen`, `gear`, `layers`, `flow`, `case`; the kernel's own icons are not offered); `home: ["<plugin>.<StatCard id>"]`, the plugin cards on Home in this order (only those); `lists: [{ kind, view }]`, how a kind's list is shown (`table`, `board` or `cards`; docs/store.md section 1). The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places and nothing goes inside them. A section label follows the menu label rules (`manifest.layout`), and no area or section may be named Home, Contacts, Approvals, Activity, Plugins or Settings, in any case (`manifest.menu`, `manifest.layout`).
+
+`layout.screens` arranges the app's own screens, sign-in and approvals included: `{ "<screen>": { blocks, hide?, width?, center? } }`. `contract/v0/screens.ts` lists every screen and its pieces, and `get_contract` gives the same list. The app draws each piece; the layout only says where it goes, so it never sees what is in one.
+
+| Block | What it does |
+|-------|--------------|
+| `"consent"` | A piece, by its name |
+| `{ "columns": [[...], [...]], "wide": 0 }` | Columns side by side; `wide` is the one that takes more room. On a phone they stand under each other |
+| `{ "card": "<heading or empty>", "blocks": [...] }` | A card around some blocks |
+| `{ "fold": "<heading>", "blocks": [...] }` | Folded behind a line |
+| `{ "piece": "plugins", "as": "kit-timeline" }` | A list drawn with a component of the design kit (a part with `"for": "items"`) |
+
+Each piece has a `rule` (`top`, `show`, `reach` or `free`), and some screens are marked `plain`. Both are guidance on how to show them, not checks: docs/playbooks/change-the-design.md says what they mean. The app refuses only what it can't draw, such as a piece it does not know (`manifest.screens`). A piece the layout neither places nor lists in `hide` stands at the end of the screen. What a save said, and any problem, stands at the top. A fold opens by itself while something in it waits for an answer.
+
+A component a screen may use is a part of the kit with `"for": "items"` in `parts.json`: its `html` has one element with the class `each`, drawn once per line, with `{{title}}`, `{{text}}`, `{{when}}`, and `{{tone}}` in a class (`good`, `wait` or `bad`). The app fills in the words. A line that opens something is linked: on an `a` of yours that has no address, else on its title. An element with the class `picture` gets its picture or icon, and one with the class `actions` its buttons; without it they stand at the end of the line. All three belong inside the element `each`. Cards that a plugin draws itself (`list.card`) stay as they are: `kit.css` styles them. A component takes the place of the list alone: its heading, count, filters and "Show more" stay. Each piece marked `items` in `designSystem.screens` is a list, on every screen that has one. A template has no code. Without the component, the app draws the list its own way.
 
 ### `contactFields`
 
@@ -547,7 +561,7 @@ From 0.5:
 - **Store kinds come only from plugins.** The kernel has no kinds of its own.
 - **Added since, without a new version** (an optional field: every valid bundle stays valid, and a change to it needs consent like any store change): a kind's `preview` (section 3; renamed `detail.view` by issue #301 in 0.7, with no alias, and still needing consent when added or changed); a kind's `menu` and `list` (section 3); a `ui.json` page's `settings` (section 6).
 - **Changed since, without a new version** (issue #287): pages without a `menu` manage the plugin itself (section 6).
-- **Added since, without a new version** (optional): a `ui.json` page may have a `menu` again (section 6); an experience may mount `page`, a whole page in the menu (section 6b); Contacts and Media take plugins' entries, except under the names of the app's own (such as Suppressed or All files); and a plugin may be a design kit: `"kit": true` with a `kit.css`, which the app passes to every plugin card and View after the theme's variables. It may hold only what a card's styles may (docs/store.md section 10), at most 40 KB, and each selector starts with a class named `.kit-<name>`. It never reaches what a person approves. One kit is active at a time (docs/kernel.md section 26).
+- **Added since, without a new version** (optional): a `ui.json` page may have a `menu` again (section 6); an experience may mount `page`, a whole page in the menu (section 6b); Contacts and Media take plugins' entries, except under the names of the app's own (such as Suppressed or All files); and a plugin may be a design kit: `"kit": true` with a `kit.css`, which the app passes to every plugin card and View after the theme's variables. It is at most 200 KB and loads nothing from elsewhere (only `/api/files/<id>`, no `@import`, no backslash escapes); how it should be written is in docs/playbooks/change-the-design.md. It never reaches the email or page a person approves. One kit is active at a time (docs/kernel.md section 26). `"kit": "app"` also covers the app's own screens, and an optional `parts.json` (`[{ name, title, use?, html }]`, each `html` held to a card's rules) shows each part in Settings, Appearance, Components. In a card's or a kit's CSS `content` may be `""`, for a mark drawn with `::before`. `layout.screens` (section 3) arranges the app's own screens. A kind's `menu` may have `under`, another of the plugin's kinds: it is then a tab on that one's list (docs/store.md section 1). `--os-radius-field`, `--os-radius-tag` and `--os-border-field` are always set.
 - **Added:** the `GATE` stub with `gate.send` (in 0.6: `send` of one email to a list, `sendStatus`, `rule`, `ruleStatus`; 0.7 replaced them) and `gate.publish` (`publish`, `unpublish`); `CRM.searchContacts`; the core event `form.sent`; the reserved names `gate` and `form`.
 
 ## 13. Plugin tests

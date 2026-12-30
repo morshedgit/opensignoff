@@ -22,6 +22,7 @@ import { reveal } from "./visible.ts";
 import { allComponents, checkUi, flatComponents, type StatCardDef } from "./ui.ts";
 import { pluginIcon } from "./icon.ts";
 import { storeHref } from "./store-view.ts";
+import { topKind } from "./kinds.ts";
 import { menuPageHref, pageHref, settingsPageHref } from "./plugin-view.ts";
 
 export type HomeCardDef = { readonly plugin: string; readonly pluginName: string; readonly icon?: string | null; readonly def: StatCardDef };
@@ -93,11 +94,12 @@ async function quietly<T>(p: Promise<T>, fallback: T): Promise<T> {
 // Reads the installed plugins, each one's ui.json (for its Home cards) and
 // the store's kinds. A plugin whose ui.json cannot be read or does not pass
 // the check adds no card; that never stops the page.
-export async function loadNavData(client: KernelClient): Promise<NavData> {
+export async function loadNavData(client: KernelClient, plain = false): Promise<NavData> {
   const name = quietly(client.getBusinessIdentity().then((b) => b?.name || null), null);
   const kinds = quietly(client.listKinds(), [] as readonly KindInfo[]);
   // Read like the rest: a failure (or a client without it) leaves the app's own.
-  const appearance = quietly(Promise.resolve().then(() => client.getAppearance()), null);
+  // `plain`: as if no theme, layout or kit were active (/?plain).
+  const appearance = plain ? Promise.resolve(null) : quietly(Promise.resolve().then(() => client.getAppearance()), null);
   let plugins: PluginSummary[];
   try {
     plugins = await client.listPlugins();
@@ -202,7 +204,7 @@ function kindItem(k: KindInfo, current: string): VNode {
 // area labels (Plugins, Settings) from plugins, so keys never clash.
 export type MenuArea<E extends AreaEntry = AreaEntry> = { key: string; label: string; icon: string; entries: E[] };
 export function menuSections(data: Pick<NavData, "kinds" | "pages">, layout: LayoutDecl | null = null): MenuArea<PlacedEntry>[] {
-  const all: PlacedEntry[] = data.kinds.flatMap((k) => (k.menu ? [{ section: k.menu.section, order: k.menu.order, label: k.plural, href: storeHref(k.name), plugin: k.owner, from: k.owner }] : []));
+  const all: PlacedEntry[] = data.kinds.flatMap((k) => (k.menu && topKind(data.kinds, k) === k ? [{ section: k.menu.section, order: k.menu.order, label: k.plural, href: storeHref(k.name), plugin: k.owner, from: k.owner }] : []));
   all.push(...(data.pages ?? []));
   // Labels that differ only in case are one section, shown as the first
   // entry spelled it.

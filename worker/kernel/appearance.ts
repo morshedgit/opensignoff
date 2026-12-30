@@ -13,12 +13,14 @@
 // declares one leaves its slot empty.
 export { kindWithLayout } from "../../contract/v0/theme.ts";
 import { COLOR_VAR, googleFontsHref, OPTIONAL_COLORS, THEME_COLORS, themeCss, themeProblems, themeVars, type LayoutDecl, type ThemeDecl } from "../../contract/v0/theme.ts";
-import { KIT_FILE, type BundleError, type Manifest } from "../../contract/v0/validate.ts";
+import { fillItems, SCREENS, templateProblem, type Block, type ScreensDecl, type TemplateNode } from "../../contract/v0/screens.ts";
+import { KIT_FILE, KIT_PARTS_FILE, type BundleError, type KitPart, type Manifest } from "../../contract/v0/validate.ts";
 import { plugins, type KernelEnv } from "./env.ts";
 import { installedPlugins } from "./registry.ts";
 import { database } from "./schema.ts";
 import { getFile, RASTER_TYPES } from "./media.ts";
-import { sanitizeCss } from "./card-sanitizer.ts";
+import { kitCssProblems, sanitizeCard } from "./card-sanitizer.ts";
+import { CATALOG } from "./catalog-data.ts";
 
 export type Slot = "theme" | "layout" | "kit";
 export const SLOTS: readonly Slot[] = ["theme", "layout", "kit"];
@@ -27,12 +29,18 @@ export type Appearance = {
   layout: { plugin: string; displayName: string; layout: LayoutDecl } | null;
   // The design kit: a stylesheet for what plugins draw. Which plugin, never
   // what is in it.
-  kit: { plugin: string; displayName: string; version: string } | null;
+  // `app`: it covers the app's own screens too.
+  kit: { plugin: string; displayName: string; version: string; app: boolean } | null;
   // The installed plugins that declare one, for the Owner's choice.
   themes: { name: string; displayName: string }[];
   layouts: { name: string; displayName: string }[];
   kits: { name: string; displayName: string }[];
 };
+
+// The browser's cookie for /?plain (src/shell/app.ts): the app without what
+// plugins say of its look. Only how a page is drawn hangs on it.
+export const isPlain = (cookies: string | undefined): boolean => (cookies ?? "").split(";").some((x) => x.trim() === "os_plain=1");
+export const withoutLook = (a: Appearance): Appearance => ({ ...a, theme: null, layout: null, kit: null });
 
 const declares = (m: Manifest, slot: Slot) => m[slot] !== undefined;
 
@@ -50,7 +58,7 @@ export async function readAppearance(env: KernelEnv): Promise<Appearance> {
   return {
     theme: t ? { plugin: t.name, displayName: t.displayName, version: t.manifest.version, theme: t.manifest.theme! } : null,
     layout: l ? { plugin: l.name, displayName: l.displayName, layout: l.manifest.layout! } : null,
-    kit: k ? { plugin: k.name, displayName: k.displayName, version: k.manifest.version } : null,
+    kit: k ? { plugin: k.name, displayName: k.displayName, version: k.manifest.version, app: k.manifest.kit === "app" } : null,
     themes: list("theme"),
     layouts: list("layout"),
     kits: list("kit"),
@@ -104,8 +112,12 @@ export async function forgetAppearance(env: KernelEnv, plugin: string): Promise<
 // too, so no fixed light tint sits under a theme's text; the waiting colour
 // (text on a soft amber without one), the strong border and the canvas are
 // --os-* names shell.css points at (issue #277).
-export function appStylesheet(theme: ThemeDecl | null): string {
-  if (!theme) return "/* The app's own look: no theme is active. */\n";
+// `kit`: the active kit's stylesheet when it covers the app, as it is, in the
+// layer kept for it: over the app's own parts, under what shell.css says of
+// one place (!important outweighs that too).
+export function appStylesheet(theme: ThemeDecl | null, kit = ""): string {
+  const layer = kit ? `@layer base, parts, kit;\n@layer kit {\n${kit}\n}\n` : "";
+  if (!theme) return layer || "/* The app's own look: no theme is active. */\n";
   const legacy = (mode: "light" | "dark"): Record<string, string> => {
     const v = themeVars(theme, mode);
     const own: Record<string, string> = {};
@@ -120,7 +132,8 @@ export function appStylesheet(theme: ThemeDecl | null): string {
     // View frame or an email sample keeps the browser's default canvas.
     return { "--accent-soft": v["--os-accent-soft"], "--fill": v["--os-fill"], "--ok-bg": v["--os-success-soft"], "--bad-bg": v["--os-danger-soft"], "--add": v["--os-success-soft"], "--del": v["--os-danger-soft"], ...own, "color-scheme": mode };
   };
-  return themeCss(theme, ":root:root:root", legacy);
+  // A theme's fonts are an @import, which only counts before any rule.
+  return `${themeCss(theme, ":root:root:root", legacy)}${layer}`;
 }
 
 // The variables for a plugin View's frame, put in its head (api.ts): only
@@ -132,27 +145,156 @@ export function frameStyle(theme: ThemeDecl | null, kit = ""): string {
 }
 
 // The active kit's stylesheet, "" without one. It passed kitErrors when its
-// install was asked for; it is checked again as it is read, so only CSS a
-// card may hold ever leaves here. Kept by its text.
+// install was asked for; it is checked again as it is read. Kept by its text.
+export const appKit = (): Record<string, string> => CATALOG.find((c) => c.name === "design-kit")?.bundle ?? {};
 const kitCache = new Map<string, string>();
 export async function kitCss(env: KernelEnv, a: Appearance): Promise<string> {
   if (!a.kit) return "";
-  const css = await plugins(env, a.kit.plugin).kitCss();
-  if (typeof css !== "string") return "";
+  const own = (await plugins(env, a.kit.plugin).kitFiles())?.css;
+  if (typeof own !== "string") return "";
+  // A kit for the whole app may hold only the parts it changes: the rest are
+  // the app's own, for what plugins draw as on the app's screens.
+  const css = a.kit.app && a.kit.plugin !== "design-kit" ? `${appKit()[KIT_FILE] ?? ""}\n${own}` : own;
   const known = kitCache.get(css);
   if (known !== undefined) return known;
-  const ok = sanitizeCss(css);
+  const ok = kitCssProblems(own).length === 0;
   if (kitCache.size > 8) kitCache.clear();
-  kitCache.set(css, ok.ok ? ok.css : "");
-  return ok.ok ? ok.css : "";
+  kitCache.set(css, ok ? css : "");
+  return ok ? css : "";
+}
+// What the active kit adds to the app's own screens: its own rules alone,
+// since the app's parts are there already. "" for a kit for plugins only, and
+// for the app's own kit as this release has it.
+export async function appKitCss(env: KernelEnv, a: Appearance): Promise<string> {
+  if (!a.kit?.app) return "";
+  const own = (await plugins(env, a.kit.plugin).kitFiles())?.css;
+  return typeof own === "string" && own !== appKit()[KIT_FILE] && kitCssProblems(own).length === 0 ? own : "";
 }
 
 // Why a kit's stylesheet is refused, when its install or update is asked for.
 export function kitErrors(files: Record<string, string>): BundleError[] {
   const css = files[KIT_FILE];
   if (css === undefined) return [];
-  const r = sanitizeCss(css);
-  return r.ok ? [] : r.problems.map((p) => ({ code: p.code, file: KIT_FILE, path: p.where, message: p.message }));
+  const out: BundleError[] = kitCssProblems(css).map((p) => ({ code: p.code, file: KIT_FILE, path: p.where, message: p.message }));
+  const parts = files[KIT_PARTS_FILE];
+  if (parts !== undefined) for (const message of readParts(parts).problems) out.push({ code: "kit.parts", file: KIT_PARTS_FILE, path: "", message });
+  return out;
+}
+
+// A part's html, held to a card's rules. {{tone}} stands in a class, which a
+// card's rules would refuse as it is written.
+const TONE = "kit-tone-goes-here";
+function partCard(html: string): ReturnType<typeof sanitizeCard> {
+  const card = sanitizeCard(typeof html === "string" ? html.replaceAll("{{tone}}", TONE) : html);
+  if (!card.ok) return card;
+  return { ...card, html: card.html.replaceAll(TONE, "{{tone}}"), nodes: JSON.parse(JSON.stringify(card.nodes).replaceAll(TONE, "{{tone}}")) };
+}
+
+// parts.json: [{ name, title, use?, html }], each html held to a card's rules.
+const MAX_PARTS = 60;
+export function readParts(text: string): { parts: KitPart[]; problems: string[] } {
+  const parts: KitPart[] = [];
+  const problems: string[] = [];
+  let list: unknown;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    return { parts, problems: ["it is not JSON"] };
+  }
+  if (!Array.isArray(list) || list.length > MAX_PARTS) return { parts, problems: [`it is a list of at most ${MAX_PARTS} parts, each { name, title, use?, html }`] };
+  const word = (v: unknown, max: number): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max;
+  for (const [i, x] of (list as Record<string, unknown>[]).entries()) {
+    const p = x as KitPart | null;
+    if (!p || typeof p !== "object" || !/^kit-[a-z][a-z0-9-]{0,39}$/.test(String(p.name)) || !word(p.title, 60) || (p.use !== undefined && !word(p.use, 200))) {
+      problems.push(`part ${i + 1} needs a name such as kit-card, a title and, if it has one, a short use`);
+      continue;
+    }
+    const card = partCard(p.html);
+    if (!card.ok) problems.push(`${p.name}: ${card.problems[0].message}`);
+    else if (card.css) problems.push(`${p.name}: its styles belong in ${KIT_FILE}`);
+    else if (p.for !== undefined && p.for !== "items") problems.push(`${p.name}: for is "items", or left out`);
+    else {
+      const why = p.for ? templateProblem(card.nodes) : null;
+      if (why) problems.push(`${p.name}: ${why}`);
+      else parts.push({ name: p.name, title: p.title, ...(p.use ? { use: p.use } : {}), ...(p.for ? { for: p.for } : {}), html: card.html });
+    }
+  }
+  return { parts, problems };
+}
+
+// The components of the kit an arrangement draws pieces with (layout.screens,
+// `as`), as checked templates; null when it uses none. One the kit does not have is left out: the app then draws the piece
+// its own way.
+export async function layoutParts(env: KernelEnv, a: Appearance): Promise<{ parts: Record<string, TemplateNode[]> } | null> {
+  const names = new Set<string>();
+  const walk = (blocks: readonly Block[]): void =>
+    (Array.isArray(blocks) ? blocks : []).forEach((b) => {
+      if (typeof b !== "object" || b === null) return;
+      if ("piece" in b) return void names.add(b.as);
+      if ("columns" in b) return b.columns.forEach(walk);
+      walk(b.blocks);
+    });
+  for (const s of Object.values(a.layout?.layout.screens ?? {})) walk(s.blocks);
+  if (!names.size) return null;
+  const files = a.kit?.app ? await plugins(env, a.kit.plugin).kitFiles() : null;
+  const all = [...(files?.parts ? readParts(files.parts).parts : []), ...(appKit()[KIT_PARTS_FILE] ? readParts(appKit()[KIT_PARTS_FILE]).parts : [])];
+  const parts: Record<string, TemplateNode[]> = {};
+  for (const n of names) {
+    const p = all.find((x) => x.name === n && x.for === "items");
+    const card = p ? partCard(p.html) : null;
+    if (card?.ok) parts[n] = card.nodes;
+  }
+  return { parts };
+}
+
+// What the sign-in pages are arranged by. They are drawn before anyone is
+// signed in, so this is public, and holds nothing about other screens.
+export function publicScreens(a: Appearance): ScreensDecl | null {
+  const own = Object.entries(a.layout?.layout.screens ?? {}).filter(([id]) => Object.hasOwn(SCREENS, id) && SCREENS[id].public);
+  return own.length ? Object.fromEntries(own) : null;
+}
+
+const SAMPLE_ITEMS = [
+  { title: "Campaign sent", text: "Spring menu, to 42 people", when: "Today", tone: "good" as const },
+  { title: "Waiting for approval", text: "Summer menu", when: "Yesterday", tone: "wait" as const },
+  { title: "Booking form", text: "Two new contacts", when: "Monday" },
+];
+function nodesHtml(nodes: readonly TemplateNode[]): string {
+  return nodes.map((n) => (typeof n === "string" ? esc(n) : `<${n[0]}${n[1].map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>${["br", "hr", "img"].includes(n[0]) ? "" : `${nodesHtml(n[2])}</${n[0]}>`}`)).join("");
+}
+
+// The Components page (GET /api/kit/sample), for a sealed frame: every part
+// of the kit in use, in light and dark. Without a kit, or with one that has
+// no parts.json, the examples are those of the app's own.
+export async function kitSample(env: KernelEnv, a: Appearance): Promise<string> {
+  const own = appKit();
+  const files = a.kit ? await plugins(env, a.kit.plugin).kitFiles() : null;
+  const theirs = files?.parts ? readParts(files.parts).parts : [];
+  const base = own[KIT_PARTS_FILE] ? readParts(own[KIT_PARTS_FILE]).parts : [];
+  // A kit may restyle only some parts: the rest are the app's own, as on
+  // its screens.
+  const parts = [...base.map((p) => theirs.find((t) => t.name === p.name) ?? p), ...theirs.filter((t) => !base.some((p) => p.name === t.name))];
+  const css = `${own[KIT_FILE] ?? ""}\n${await kitCss(env, a)}`;
+  const theme = a.theme?.theme ?? null;
+  const vars = (mode: "light" | "dark") => Object.entries({ "--os-tracking-heading": "-0.025em", ...themeVars(theme, mode) }).map(([k, v]) => `${k}: ${v};`).join(" ");
+  const href = googleFontsHref(theme);
+  const row = (p: KitPart) => {
+    const filled = p.for ? partCard(p.html) : null;
+    const shown = filled?.ok ? nodesHtml(fillItems(filled.nodes, SAMPLE_ITEMS)) : p.html;
+    const html = (mode: string) => `<div class="os-side os-${mode}">${shown}</div>`;
+    return `<section class="os-part" id="${esc(p.name)}"><h2>${esc(p.title)} <code>${esc(p.name)}</code></h2>${p.use ? `<p>${esc(p.use)}</p>` : ""}<div class="os-pair">${html("light")}${html("dark")}</div></section>`;
+  };
+  // The page's own words keep the kernel's look, so a kit can't change them.
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">${href ? `<link rel="stylesheet" href="${esc(href)}">` : ""}<style>
+body { margin: 0; background: #fff; color: #222; font: 14px/1.5 system-ui, sans-serif; }
+.os-light { ${vars("light")} }
+.os-dark { ${vars("dark")} }
+.os-part { padding: 14px 16px 18px; border-bottom: 1px solid #ddd; }
+.os-part > h2 { margin: 0; font-size: 15px; } .os-part > h2 code { margin-left: 6px; color: #666; font-size: 12px; font-weight: 400; }
+.os-part > p { margin: 2px 0 0; color: #666; }
+.os-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-top: 10px; }
+.os-side { position: relative; min-width: 0; padding: 16px; overflow: auto; contain: paint; border-radius: 8px; background: var(--os-canvas); color: var(--os-text); font-family: var(--os-font); font-size: calc(var(--os-size-base) * 0.875); border: 1px solid var(--os-border); }
+</style><style>${css}</style></head><body>${parts.map(row).join("")}</body></html>`;
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -172,7 +314,7 @@ export function themeSample(theme: ThemeDecl): string {
 <h3>Approvals waiting</h3>
 <p>Text on a card. <span class="muted">Muted text.</span> <a href="#x">A link</a></p>
 <p><span class="danger">Something failed.</span> <span class="success">Approved.</span> <span class="badge">Waiting</span></p>
-<p><span class="button">Approve</span> <span class="button ghost">Request changes</span></p>
+<p><span class="button">Approve</span> <span class="button ghost">Ask for changes</span></p>
 </div>
 </section>`;
   };

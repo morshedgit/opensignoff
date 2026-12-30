@@ -48,7 +48,7 @@ export const MCP_SERVER_INFO = { name: "opensignoff", version: "0.1.0" };
 
 export const SERVER_INSTRUCTIONS = [
   "opensignoff runs a small business: contacts, campaigns, pages and files, made of plugins. A person signs off on everything that installs, sends, publishes or spends.",
-  "First call get_playbook with the work at hand. daily-work: use what is installed. build-a-plugin: add something the app can't do, or change a plugin. review-a-plugin: check one that another agent built. Only daily-work is offered when this connection may not build.",
+  "First call get_playbook with the work at hand. daily-work: use what is installed. build-a-plugin: add something the app can't do, or change a plugin. change-the-design: change how the app looks or where things sit. review-a-plugin: check one that another agent built. Only daily-work is offered when this connection may not build.",
   "Only the approve tool decides, and only when an Owner turned on approving for this token. Otherwise give your user the link to Approvals.",
   UNTRUSTED_NOTE,
 ].join("\n\n");

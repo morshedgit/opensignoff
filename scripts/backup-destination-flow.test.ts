@@ -188,11 +188,11 @@ describe("a plugin as the backup destination, through the shell (issue #366)", (
 
     // 4. The ticket, as an Owner: the inbox, its count, Home.
     const inboxPage = await page(link);
-    assert.match(textContent(inboxPage), new RegExp(`Keep encrypted backups with plugin backup-s3, at ${esc(PLACE)}`));
+    assert.match(textContent(inboxPage), /Keep your backups with backup-s3\?/);
     assert.match(textContent(byId(inboxPage, "sidebar")), /Approvals1/);
     const home = await page("#/");
     assert.match(textContent(home), /Waiting for a decision1/);
-    assert.match(textContent(home), /Keep encrypted backups with plugin backup-s3/);
+    assert.match(textContent(home), /Keep your backups with backup-s3\?/);
 
     // Rejected in the inbox: the screen and Back up now say so, in plain
     // words, and ask again.

@@ -25,6 +25,7 @@ import { errorBox, errorMessages } from "./common.ts";
 import { CONTACT_INPUTS, contactInputs, fieldValue, typedContact } from "./contacts-view.ts";
 import { formatValue, type FormatOptions } from "./format.ts";
 import { h, hOn, type FormValues, type VNode } from "./vdom.ts";
+import { lines, screen } from "./arrange.ts";
 import { pluginLabel } from "./names.ts";
 import type { DialogHost } from "./dialog.ts";
 import { MountActions, mayRun, type Target } from "./mount-actions.ts";
@@ -240,19 +241,22 @@ export class ContactView {
     const actions = this.#mountActions.filter((a) => mayRun(a, me));
     const st = this.#status;
     const loaded = consent;
-    return h(
-      "section",
-      { class: "contacts", id: "contact" },
-      h("h1", {}, contact.name && contact.name.text.trim() !== "" ? one(contact.name.text) : "Contact without a name"),
+    const fields = contact.fields ?? [];
+    return screen("contact", { class: "contacts", id: "contact" }, {
+      title: h("h1", {}, contact.name && contact.name.text.trim() !== "" ? one(contact.name.text) : "Contact without a name"),
       // A channel's answer goes here too when its card cannot be shown.
-      st && (!st.channel || loaded instanceof Error) ? statusBox(st) : null,
-      this.#details(contact, live),
-      actions.length ? h("div", { class: "card", id: "contact-plugin-actions" }, h("h2", {}, "Plugin actions"), this.#actions.groups(actions, me, contactPageTarget(contact.id)), this.#actions.result(contactPageTarget(contact.id))) : null,
-      h("h2", {}, "Marketing consent"),
+      _status: st && (!st.channel || loaded instanceof Error) ? statusBox(st) : null,
+      details: this.#details(contact, live, false),
+      fields: fields.length && !this.#editing ? h("div", { class: "card" }, h("h2", {}, "From plugins"), lines("contact", "fields", fields.map((f) => ({ title: one(f.title.text), text: [fieldValue(f), " (from ", one(f.displayName.text), ")"] })), h("dl", { class: "meta" }, fields.map((f) => [h("dt", {}, one(f.title.text)), h("dd", {}, fieldValue(f), " ", h("span", { class: "muted" }, "(from ", one(f.displayName.text), ")"))])))) : null,
+      actions: actions.length ? h("div", { class: "card", id: "contact-plugin-actions" }, h("h2", {}, "Plugin actions"), this.#actions.groups(actions, me, contactPageTarget(contact.id)), this.#actions.result(contactPageTarget(contact.id))) : null,
+      consent: [h("h2", {}, "Marketing consent"),
       h("p", { class: "muted" }, "What a marketing email to this person relies on. Record only what the person told you: each record is kept with your name and the time."),
-      loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel], live)),
-      this.#deletion(live),
-    );
+      loaded instanceof Error ? errorBox("Could not load the consent records.", errorMessages(loaded)) : CHANNELS.map((channel) => this.#channel(me, contact, channel, loaded[channel], live))],
+      delete: this.#deletion(live),
+    }, {
+      // The app's own page has the plugins' details among the others.
+      build: (p) => [p.title, p._status, this.#details(contact, live, true), p.actions, p.consent, p.delete],
+    });
   }
 
   // Issue #163, here since issue #221: an Owner deletes the contact when the
@@ -284,7 +288,7 @@ export class ContactView {
     ];
   }
 
-  #details(contact: ContactSummary, live: Live): VNode {
+  #details(contact: ContactSummary, live: Live, withFields: boolean): VNode {
     const fmt = (s: string) => formatValue(s, "datetime", this.#o.format);
     if (this.#editing) {
       const typed = this.#editKeep ? typedContact(this.#editKeep) : { name: contact.name?.text ?? "", email: contact.email ?? "", phone: contact.phone ?? "" };
@@ -303,7 +307,7 @@ export class ContactView {
       );
     }
     const none = (what: string) => h("span", { class: "muted" }, what);
-    const fields = contact.fields ?? [];
+    const fields = withFields ? (contact.fields ?? []) : [];
     return h(
       "div",
       { class: "card", id: "contact-details" },

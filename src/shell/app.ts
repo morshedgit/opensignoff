@@ -65,6 +65,7 @@ async function render(): Promise<void> {
       app.setAttribute("aria-busy", "true");
       try {
         const hash = location.hash;
+        sayPlain();
         draw(await shell.render(parseHash(hash)), hash);
       } catch (err) {
         mount(app, errorBox("This page could not be shown.", [errorMessage(err)]), document);
@@ -109,8 +110,21 @@ const areas = areaStore(storage);
 // A Mac's keyboard: hints name ⌘ rather than Ctrl.
 const mac = /Mac|iPhone|iPad/.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? "");
 
+// ?plain: the app without any plugin's theme, layout or design kit, for when
+// one of them hides what a person needs (docs/shell.md section 3e).
+const plain = new URLSearchParams(location.search).has("plain");
+if (plain) document.getElementById("os-theme")?.remove();
+// The kernel leaves the look out of frames, cards and lists too.
+const sayPlain = () => {
+  document.cookie = `os_plain=${plain ? "1" : ""}; path=/; samesite=strict${plain ? "" : "; max-age=0"}${location.protocol === "https:" ? "; secure" : ""}`;
+};
+sayPlain();
+// Tabs share the cookie: each says its own again before it is used.
+window.addEventListener("focus", sayPlain);
+
 const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
   mac,
+  plain,
   areas,
   mode,
   // Issue #259: after the Owner chooses a theme, the stylesheet is asked
@@ -167,7 +181,9 @@ const shell = new Shell(httpClient("/api"), () => void render(), undefined, {
 frameHooks.experience = (el, key) => shell.experienceHost.attach(el, key);
 window.addEventListener("message", (e) => shell.experienceHost.onMessage({ source: e.source, origin: e.origin, data: e.data }));
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") shell.pageShown();
+  if (document.visibilityState !== "visible") return;
+  sayPlain();
+  shell.pageShown();
 });
 installMenu(document, window, areas);
 installPalette(document, window, {

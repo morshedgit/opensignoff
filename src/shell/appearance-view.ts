@@ -9,7 +9,10 @@
 // fonts in a View). Every value is a plugin's text, shown as text.
 import type { AppearanceInfo, KernelClient, WorkspaceUser } from "./client.ts";
 import { errorBox, errorMessages, Folds } from "./common.ts";
+import { byPlugin } from "./approvals.ts";
 import { h, hOn, isPreviewPath, previewFrame, type FormValues, type VNode } from "./vdom.ts";
+import { screen } from "./arrange.ts";
+import { SCREENS, type Block } from "../../contract/v0/screens.ts";
 import { reveal } from "./visible.ts";
 import { MODE_ATTR, OPTIONAL_COLORS, THEME_COLORS, themeProblems, type ThemeDecl } from "../../contract/v0/theme.ts";
 import type { BundleWarning, Manifest } from "../../contract/v0/validate.ts";
@@ -50,7 +53,7 @@ export function modeStore(storage: Pick<Storage, "getItem" | "setItem" | "remove
 
 // `mode`: the person's light or dark choice; `redraw` draws the page again
 // after it (only this browser changes).
-export type AppearanceOptions = { client: KernelClient; onChange: () => void; mode?: ModeStore; redraw?: () => void };
+export type AppearanceOptions = { client: KernelClient; plain?: boolean; onChange: () => void; mode?: ModeStore; redraw?: () => void };
 const one = (s: unknown) => reveal(String(s), { newlines: false });
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MODE_NAMES: Record<PersonMode, string> = { light: "Light", dark: "Dark", system: "Follow this device" };
@@ -87,7 +90,7 @@ export class AppearanceView {
             "select",
             { id: `f-${name}`, name: "plugin", disabled: me.role !== "owner" },
             { input: (plugin) => void this.#save(name, { plugin }) },
-            h("option", { value: "", selected: !active }, name === "kit" ? "None" : "The app's own"),
+            h("option", { value: "", selected: !active }, "The app's own"),
             choices.map((p) => h("option", { value: p.name, selected: active?.plugin === p.name }, one(p.displayName))),
           ),
           h("small", { class: "muted" }, help),
@@ -111,12 +114,10 @@ export class AppearanceView {
           ),
         )
       : null;
-    return h(
-      "section",
-      { class: "account", id: "appearance" },
-      h("h1", {}, "Appearance"),
-      status ? (status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, status.messages.join(" ")) : errorBox("Could not save.", status.messages)) : null,
-      h(
+    return screen("appearance", { class: "account", id: "appearance" }, {
+      title: h("h1", {}, "Appearance"),
+      _status: status ? (status.kind === "ok" ? h("div", { class: "notice ok", role: "status" }, status.messages.join(" ")) : errorBox("Could not save.", status.messages)) : null,
+      choices: h(
         "div",
         { class: "card step" },
         modeForm,
@@ -124,8 +125,29 @@ export class AppearanceView {
         a.layouts.length ? slot("layout", "Layout", "The order of the menu, the cards on Home and how lists look, for everyone.", a.layout, a.layouts) : null,
         me.role !== "owner" && (a.themes.length || a.layouts.length) ? h("p", { class: "muted" }, "Only an Owner can change the theme and the layout.") : null,
       ),
-      a.themes.length ? null : h("p", { class: "muted", id: "no-themes" }, "Want another look? Install a theme from the ", h("a", { href: "#/catalog" }, "Catalog"), "."),
-      a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts plugins draw their cards and pages with.", a.kit ?? null, a.kits)) : null,
+      more: [a.themes.length ? null : h("p", { class: "muted", id: "no-themes" }, "Want another look? Install a theme from the ", h("a", { href: "#/catalog" }, "Catalog"), "."),
+      h("p", {}, h("a", { href: "#/settings/appearance/components", id: "see-components" }, "See the components"), " the app is made of."),
+      this.#o.plain ? h("p", { class: "notice" }, "This is the app without a design. ", h("a", { href: "/#/settings/appearance", id: "leave-plain" }, "Show the design again"), ".") : a.theme || a.layout || a.kit ? h("p", {}, "Is something missing or hard to read? ", h("a", { href: PLAIN_HREF, id: "open-plain" }, "Open the app without a design"), ".") : null],
+      developer: a.kits?.length ? this.#folds.node("appearance-developer", "Details for your developer", slot("kit", "Design kit", "The parts the screens are made of: cards, buttons, status.", a.kit ?? null, a.kits)) : null,
+    });
+  }
+
+  // Every part of the design kit in use, in light and dark: what a designer
+  // names when asking for a change.
+  async components(): Promise<VNode> {
+    let kit: AppearanceInfo["kit"] = null;
+    try {
+      kit = (await this.#o.client.getAppearance()).kit ?? null;
+    } catch {
+      // The page says whose kit it is only when that is known.
+    }
+    return h(
+      "section",
+      { class: "account", id: "components" },
+      h("h1", {}, "Components"),
+      h("p", { class: "muted" }, "The parts the app is made of, in your theme. Ask your AI app to change one by its name."),
+      kit ? h("p", { class: "muted small", id: "components-kit" }, "In use: ", one(kit.displayName), kit.app ? "." : ", for what plugins draw. The app's own screens keep their own.") : null,
+      previewFrame("/api/kit/sample", "The components in light and dark", "kit-sample"),
     );
   }
 
@@ -140,7 +162,7 @@ export class AppearanceView {
     const plugin = typeof v.plugin === "string" && v.plugin !== "" ? v.plugin : null;
     try {
       await this.#o.client.setAppearance(slot, plugin);
-      this.#status = { kind: "ok", messages: [plugin ? `The ${slot === "kit" ? "design kit" : slot} of ${plugin} is in use.` : slot === "kit" ? "No design kit is in use." : `The app's own ${slot} is in use.`] };
+      this.#status = { kind: "ok", messages: [plugin ? `The ${slot === "kit" ? "design kit" : slot} of ${plugin} is in use.` : slot === "kit" ? "The app's own design kit is in use." : `The app's own ${slot} is in use.`] };
     } catch (err) {
       this.#status = { kind: "error", messages: errorMessages(err) };
     }
@@ -154,6 +176,14 @@ function sampleSrc(theme: ThemeDecl): string {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   return `/api/theme/sample?t=${btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+}
+
+// The app without any plugin's look (app.ts).
+const PLAIN_HREF = "/?plain#/settings/appearance";
+const WAY_BACK = "If it ever hides something you need, open the app with /?plain at the end of its address.";
+// The headings a layout writes on a screen of the app.
+function headings(blocks: readonly Block[]): string[] {
+  return blocks.flatMap((b) => (typeof b === "string" || "piece" in b ? [] : "columns" in b ? b.columns.flatMap(headings) : [..."fold" in b ? [b.fold] : b.card ? [b.card] : [], ...headings(b.blocks)]));
 }
 
 // The install and upgrade card's part for a bundle's look (issue #259).
@@ -209,13 +239,13 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
       ),
     );
   }
-  if (m?.kit === true)
+  if (m?.kit !== undefined)
     out.push(
       h(
         "section",
         { class: "consent", id: "bundle-kit" },
-        h("h3", {}, "Design kit: how plugins draw their parts"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} It styles the cards and previews of every plugin that uses its parts. It never reaches the app's own screens or the previews you approve here.`),
+        h("h3", {}, m.kit === "app" ? "Design kit: how the app's parts look" : "Design kit: how plugins draw their parts"),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active design kit for everyone; an Owner can switch back in Settings, Appearance." : "This does not change which design kit is active. If this plugin's is the active one, its new styles apply once approved."} ${m.kit === "app" ? `It styles every screen, approvals and sign-in included, and can change anything about how they look. ${m.name === "design-kit" ? "As the catalog has it, it is the look the app's screens have already, so only what plugins draw changes. " : ""}${WAY_BACK}` : "It styles the cards and previews of every plugin that uses its parts, never the app's own screens."} The emails and pages you approve here stay as they are.`),
       ),
     );
   const l = m?.layout;
@@ -225,9 +255,22 @@ export function bundleAppearance(m: Manifest | undefined, warnings: readonly Bun
         "section",
         { class: "consent", id: "bundle-layout" },
         h("h3", {}, "Layout: where things sit"),
-        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places and names.`),
+        h("p", { class: "muted" }, `${first ? "Approving makes it the active layout." : "This does not change which layout is active; if it is this plugin's, the new one applies once approved."} The app's own sections (Home, Contacts, Media, Approvals, Activity, Plugins, Settings) keep their places in the menu and their names. ${l.screens ? `It can move, fold or leave out what is on a screen, approvals included. ${WAY_BACK}` : ""}`),
         l.sections ? h("p", {}, "Menu areas in this order: ", l.sections.map((s) => `${one(s.name)}${s.icon ? ` (${s.icon})` : ""}`).join(", ")) : null,
         l.home ? h("p", {}, "Home cards: ", l.home.map(one).join(", ")) : null,
+        l.screens
+          ? h(
+              "ul",
+              { id: "layout-screens" },
+              Object.entries(l.screens).flatMap(([id, a]) => {
+                const known = Object.hasOwn(SCREENS, id) ? SCREENS[id] : null;
+                if (!known) return [];
+                const words = headings(a.blocks ?? []);
+                const hides = (a.hide ?? []).map((n) => known.pieces[n]?.title ?? one(n));
+                return [h("li", {}, h("strong", {}, known.title), ": its parts in another order", words.length ? [", under its own headings ", byPlugin("the headings", words.map(one).join(", "))] : null, hides.length ? `. It leaves out: ${hides.join(", ")}` : null)];
+              }),
+            )
+          : null,
         l.lists ? h("ul", {}, l.lists.map((x) => h("li", {}, h("code", {}, one(x.kind)), ` as a ${x.view}`))) : null,
       ),
     );

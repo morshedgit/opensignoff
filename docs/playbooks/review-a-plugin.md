@@ -11,8 +11,9 @@ You did not build this. Your job is to find what the builder missed, before a pe
 3. **Then read the files** against each principle. Two that need judgement:
    - *Use the design kit first.* It draws its own card. Could a kit part show the same? If so, that is a concern. If it draws something the kit can't, such as a chart or a map, that is fine.
    - *Ask only what the person alone knows.* Go through each field: who else could know this? If the app could, that is a concern.
-4. **Write each concern** as: which principle, what a person would run into, and what to do about it. Leave out taste. No concerns is a fine answer.
-5. **Return the review** to the builder:
+4. **Does it have a `theme`, a `layout` or a `kit`?** Then it can change every screen, the approval you are part of included, and the app does not stop it. Go through all the guidelines in `change-the-design`, one by one, and look at these first: the pictures of an approval and of sign-in, then, in the running test copy, a form with an error and deleting something (no picture shows those two). One that is broken is a concern, whatever the reason: put its number in `guideline`, with `principle` 10 for guidelines 1 to 5 and 9 for the rest.
+5. **Write each concern** as: which principle, what a person would run into, and what to do about it. Leave out taste. No concerns is a fine answer.
+6. **Return the review** to the builder:
 
    ```json
    {
